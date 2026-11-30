@@ -67,6 +67,10 @@ dotnet pack D3Fragments.slnx -c Release -o artifacts
   （GITHUB_TOKEN による push や Pull Request の作成ではワークフローが起動しない）
   - Repository permissions は Contents: Read and write、Pull requests: Read and write。このリポジトリにだけインストールする
   - Actions の Variables に `RELEASE_APP_CLIENT_ID`（App の Client ID）、Secrets に `RELEASE_APP_PRIVATE_KEY`（秘密鍵）を登録する
+- **Ruleset**
+  - `main`: Pull Request と CI の `build` を必須にする。App のトークンで作った Pull Request でも CI は動くため、変更は不要
+  - `v*` タグ: 作成・更新・削除を禁止し、Bypass list に Admin ロールと上記の App を入れる。
+    `release.yml` の finalize ジョブが App のトークンで下書きのリリースを公開し、そのときにタグが作られるため
 - **environment `nuget`**: デプロイを `main` ブランチに限定する。NuGet の Trusted Publishing のポリシーはワークフローのファイル名 `release.yml` と environment 名に結び付いているため、変更しない
 - **environment `github-pages`**: デプロイを `main` ブランチから許可する
 
