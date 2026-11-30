@@ -1,35 +1,78 @@
 name: Release
 
+# Releases the version in Directory.Build.props when its v* tag does not exist yet.
+# The tag is created at the end by publishing the draft release made by prepare-release.yml,
+# so a failed run can be re-run without leaving a tag behind.
 on:
   push:
-    tags: ['v*']
+    branches: [main]
 
 # Grant permissions per job only
 permissions: {}
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
-  release:
+  check:
     runs-on: ubuntu-latest
-    # The NuGet Trusted Publishing policy is bound to this environment, which only allows v* tags
-    environment: nuget
     permissions:
-      contents: write # Create GitHub Release
-      id-token: write # Enable NuGet Trusted Publishing
+      contents: write # Draft releases are visible only with write access
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0 # Needed to check that the tagged commit is on main
-
-      # Do not publish commits that have not been merged into main
-      - run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
 
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
 
-      - run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - id: version
+        run: |
+          version=$(dotnet run scripts/Release.cs -- version | tail -n 1)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$([[ "$version" == *-* ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
+            echo "v$version is already released"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
 
-      - run: dotnet build D3Fragments.slnx -c Release -p:Version=$VERSION
+      - if: steps.version.outputs.release == 'true'
+        run: dotnet run scripts/Release.cs -- check
+
+      - if: steps.version.outputs.release == 'true'
+        name: Check the draft release
+        run: |
+          if [[ "$(gh release view "v$VERSION" --json isDraft --jq .isDraft)" != "true" ]]; then
+            echo "::error::Draft release v$VERSION not found. Run the Prepare release workflow."
+            exit 1
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+
+  publish:
+    needs: check
+    if: needs.check.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    # The NuGet Trusted Publishing policy is bound to this environment, which only allows the main branch
+    environment: nuget
+    permissions:
+      contents: read
+      id-token: write # Enable NuGet Trusted Publishing
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - run: dotnet build D3Fragments.slnx -c Release
 
       - run: dotnet test D3Fragments.slnx -c Release --no-build
 
@@ -39,11 +82,13 @@ jobs:
       - run: ./scripts/BuildDocs.ps1
         shell: pwsh
 
-      - uses: actions/upload-pages-artifact@v4
+      # Prereleases do not replace the documentation of the latest stable release
+      - if: needs.check.outputs.prerelease == 'false'
+        uses: actions/upload-pages-artifact@v4
         with:
           path: _site
 
-      - run: dotnet pack D3Fragments.slnx -c Release --no-build -p:Version=$VERSION -o artifacts
+      - run: dotnet pack D3Fragments.slnx -c Release --no-build -o artifacts
 
       - uses: NuGet/login@v1
         id: nuget
@@ -52,12 +97,20 @@ jobs:
 
       - run: dotnet nuget push "artifacts/*.nupkg" --api-key ${{ steps.nuget.outputs.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate
 
-      - run: gh release create "$GITHUB_REF_NAME" --draft --generate-notes $([[ "$VERSION" == *-* ]] && echo --prerelease)
+  finalize:
+    needs: [check, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # Publish the release and create its tag
+    steps:
+      - run: gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --target "$GITHUB_SHA"
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
 
   deploy-docs:
-    needs: release
+    needs: [check, publish]
+    if: needs.check.outputs.prerelease == 'false'
     runs-on: ubuntu-latest
     permissions:
       pages: write    # Deploy documentation to GitHub Pages
