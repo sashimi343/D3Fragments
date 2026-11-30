@@ -100,12 +100,18 @@ jobs:
   finalize:
     needs: [check, publish]
     runs-on: ubuntu-latest
-    permissions:
-      contents: write # Publish the release and create its tag
+    permissions: {}
     steps:
+      # Publishing the release creates its tag. The tag ruleset allows only this App (and admins) to create v* tags
+      - uses: actions/create-github-app-token@v3
+        id: app
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
       - run: gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --target "$GITHUB_SHA"
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           VERSION: ${{ needs.check.outputs.version }}
 
   deploy-docs:
