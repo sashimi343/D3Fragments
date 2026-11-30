@@ -171,8 +171,9 @@ static int Fail(string message)
     return 1;
 }
 
-// SemVer 2.0.0 without build metadata (NuGet ignores it)
-sealed record SemVer(int Major, int Minor, int Patch, string[] Prerelease) : IComparable<SemVer>
+// SemVer 2.0.0 without build metadata (NuGet ignores it).
+// Numbers are kept as strings, so that any number of digits is compared correctly.
+sealed record SemVer(string[] Core, string[] Prerelease) : IComparable<SemVer>
 {
     static readonly Regex Pattern = new(@"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?$");
 
@@ -180,25 +181,27 @@ sealed record SemVer(int Major, int Minor, int Patch, string[] Prerelease) : ICo
 
     public static SemVer? Parse(string text) =>
         Pattern.Match(text) is { Success: true } m
-            ? new(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value),
-                m.Groups[4].Success ? m.Groups[4].Value.Split('.') : [])
+            ? new([m.Groups[1].Value, m.Groups[2].Value, m.Groups[3].Value], m.Groups[4].Success ? m.Groups[4].Value.Split('.') : [])
             : null;
 
     public int CompareTo(SemVer? other)
     {
         if (other is null) return 1;
-        var c = (Major, Minor, Patch).CompareTo((other.Major, other.Minor, other.Patch));
-        if (c != 0) return c;
+        for (var i = 0; i < Core.Length; i++)
+            if (CompareNumbers(Core[i], other.Core[i]) is var c and not 0) return c;
         if (IsPrerelease != other.IsPrerelease) return IsPrerelease ? -1 : 1;
         for (var i = 0; i < Math.Min(Prerelease.Length, other.Prerelease.Length); i++)
         {
             var (a, b) = (Prerelease[i], other.Prerelease[i]);
-            var (aNum, bNum) = (int.TryParse(a, out var x), int.TryParse(b, out var y));
-            c = aNum && bNum ? x.CompareTo(y) : aNum ? -1 : bNum ? 1 : string.CompareOrdinal(a, b);
+            var (aNum, bNum) = (a.All(char.IsAsciiDigit), b.All(char.IsAsciiDigit));
+            var c = aNum && bNum ? CompareNumbers(a, b) : aNum ? -1 : bNum ? 1 : string.CompareOrdinal(a, b);
             if (c != 0) return c;
         }
         return Prerelease.Length.CompareTo(other.Prerelease.Length);
     }
 
-    public override string ToString() => $"{Major}.{Minor}.{Patch}" + (IsPrerelease ? "-" + string.Join('.', Prerelease) : "");
+    // The pattern rejects leading zeros, so a longer number is greater
+    static int CompareNumbers(string a, string b) => a.Length != b.Length ? a.Length.CompareTo(b.Length) : string.CompareOrdinal(a, b);
+
+    public override string ToString() => string.Join('.', Core) + (IsPrerelease ? "-" + string.Join('.', Prerelease) : "");
 }
