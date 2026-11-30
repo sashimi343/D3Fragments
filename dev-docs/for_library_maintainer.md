@@ -29,30 +29,47 @@ dotnet pack D3Fragments.slnx -c Release -o artifacts
 3. デモアプリの `Directory.Packages.props` の D3Fragments のバージョンを、作ったパッケージのバージョンにする
 
 - 同じバージョンのパッケージは NuGet のキャッシュ（`~/.nuget/packages`）から使われるため、作り直すたびに `local.2`、`local.3` と番号を上げる
-- `nuget.config` とローカル版のバージョンは、リリースの前に必ず元に戻す（下の「リリース」を参照）
+- `nuget.config` は正式版のリリースの前に削除する（残っているとリリース用の Pull Request の CI が失敗する）。D3Fragments の参照は準備ワークフローが新しいバージョンにする
 
 ## リリース
 
-`main` 上のコミットに `v*` タグを push すると、`release.yml` が NuGet への公開、ドキュメントサイトの公開、GitHub Release の下書きの作成を行う。
-タグを打つ前に、リリース用のブランチで次の変更を行い、`main` にマージする。
+`Directory.Build.props` の `VersionPrefix`（プレリリースは `VersionSuffix` も）がバージョンの正本。タグはリリースの公開時にワークフローが作る。
 
-1. `Directory.Build.props` の `VersionPrefix` を新しいバージョンにする
-2. `src/Analyzers/D3Fragments.Analyzers/AnalyzerReleases.Unshipped.md` の規則を、`AnalyzerReleases.Shipped.md` の先頭に `## Release <バージョン>` として移す
-3. デモアプリ（`demo/*/Directory.Packages.props`）の D3Fragments の参照を新しいバージョンにし、ローカルのパッケージを参照する `nuget.config` があれば削除する
-4. ドキュメント（`docs/`）が新しい機能に追いついているか確認する
+1. Actions の **Prepare release** を `main` で実行し、バージョンを入力する（`0.5.0`、プレリリースは `0.5.0-preview.1` など）。
+   `prepare-release.yml` が次を行う
+   - `release/v<バージョン>` ブランチを作り、`scripts/Release.cs prepare` でファイルを更新する
+     - `VersionPrefix` / `VersionSuffix` の更新
+     - 正式版のみ: `AnalyzerReleases.Unshipped.md` の規則を `AnalyzerReleases.Shipped.md` の `## Release <バージョン>` に移す（規則が無ければ何もしない）、
+       デモアプリ（`demo/*/Directory.Packages.props`）の D3Fragments の参照を新しいバージョンにする
+   - GitHub Release の下書きを `--generate-notes` で作る（正式版は直前の正式版からの変更、プレリリースは prerelease として）
+   - Pull Request を作る
+2. Pull Request の CI で `scripts/Release.cs check --pr` がリリースできる状態か検査する
+   - バージョンが SemVer で、既存のどの `v*` タグより大きく、タグも nuget.org のパッケージもまだ無い
+   - アナライザの全規則に `docs/{en,ja}/analyzers/<ID>.md` がある
+   - 正式版のみ: Unshipped に規則が残っていない、デモアプリの参照がバージョンと一致し `nuget.config` が無い
+3. ドキュメント（`docs/`）が新しい機能に追いついているか確認し、下書きのリリースノートを編集して、Pull Request をマージする
+4. `main` への push で `release.yml` が動く。`v<バージョン>` のタグが既にあれば何もしない。無ければ
+   - 検査（`Release.cs check`）と下書きの存在確認
+   - build / test / docs / pack / NuGet への push（environment `nuget`）
+   - 下書きのリリースを、公開したコミットを対象に公開する（このときタグが作られる）
+   - 正式版のみ: ドキュメントサイトを GitHub Pages に公開する
 
-マージ後の手順:
+- プレリリースでは、アナライザの規則は Unshipped に残し、デモアプリは最新の正式版を参照したままにし、ドキュメントサイトも公開しない
+- `release.yml` が失敗したらタグは作られないので、失敗したジョブを再実行する（NuGet への push は `--skip-duplicate`）。
+  コードの修正が必要なら `main` に Pull Request を出してマージすれば、同じバージョンで再度実行される
+- 準備ワークフローを実行した後に `main` にマージした Pull Request は下書きのリリースノートに含まれないため、必要なら手で追記する
+- 旧系列の修正版（`0.5.0-preview.1` の後の `0.4.1` など）は、既存のどのタグより大きいという検査で拒否される。保守ブランチが必要になったら検査を見直す
+- デモアプリは公開されたパッケージで復元・ビルドできることを手で確認する（NuGet への反映には少し時間がかかる）
 
-```bash
-git switch main && git pull
-git tag v0.3.0
-git push origin v0.3.0
-```
+### リポジトリの設定
 
-- タグ名の `v` を除いた部分がパッケージのバージョンになる。`-` を含む場合（`v0.3.0-preview.1` など）はプレリリースになる
-- `release.yml` は、タグのコミットが `main` に含まれていない場合は失敗する
-- ワークフローが成功したら、GitHub Release の下書きのリリースノートを確認して公開する
-- デモアプリは公開されたパッケージで復元・ビルドできることを確認する（NuGet への反映には少し時間がかかる）
+- **GitHub App**: 準備ワークフローが作る Pull Request で CI を動かすため、GITHUB_TOKEN ではなく App のトークンを使う
+  （GITHUB_TOKEN による push や Pull Request の作成ではワークフローが起動しない）
+  - Repository permissions は Contents: Read and write、Pull requests: Read and write。このリポジトリにだけインストールする
+  - Actions の Variables に `RELEASE_APP_CLIENT_ID`（App の Client ID）、Secrets に `RELEASE_APP_PRIVATE_KEY`（秘密鍵）を登録する
+- **environment `nuget`**: デプロイを `main` ブランチに限定する。NuGet の Trusted Publishing のポリシーはワークフローのファイル名 `release.yml` と environment 名に結び付いているため、変更しない
+- **environment `github-pages`**: デプロイを `main` ブランチから許可する
+
 ## ドキュメントサイト
 
 `docs/<lang>` の Markdown と、XML ドキュメントコメントから生成した API リファレンスを DocFX で言語別にビルドする。
@@ -68,7 +85,7 @@ dotnet docfx serve _site   # http://localhost:8080
 - `scripts/BuildDocs.ps1` は言語ごとに dll と分割済み XML をステージングして DocFX を実行し、`_site/<lang>` を生成する
 - `docs/<lang>/toc.yml`（ナビバー）は手書き。各セクション（`guide/` など）の `toc.yml` は `scripts/GenerateToc.ps1` がファイル名順に自動生成する（`index.md` が先頭）
 - 生成物（`_site/`、`docs/*/api/`、`docs/*/*/toc.yml`）はコミットしない
-- 公開は `release.yml`（タグ `v*` の push）で NuGet パッケージと同時に行う。PR の CI でもビルドだけ行い、リンク切れを検出する
+- 公開は `release.yml`（正式版のリリース時）で NuGet パッケージと同時に行う。PR の CI でもビルドだけ行い、リンク切れを検出する
 - GitHub Pages の公開元は Settings → Pages → Source を **GitHub Actions** にしておく
 
 ## テスト品質の確認
