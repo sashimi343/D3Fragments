@@ -56,6 +56,23 @@ jobs:
         with:
           args: -color
 
+      # .github/actionlint.yaml ignores the missing app-id, which would also hide a missing client-id.
+      # Counted per file, not per step (enough while client-id is used only by this action)
+      - name: Check client-id of create-github-app-token
+        shell: bash
+        run: |
+          shopt -s nullglob
+          status=0
+          for file in .github/workflows/*.yml .github/workflows/*.yaml; do
+            uses=$(grep -cE '^\s*(-\s+)?uses:\s*actions/create-github-app-token@' "$file" || true)
+            ids=$(grep -cE '^\s+client-id:' "$file" || true)
+            if [ "$uses" -ne "$ids" ]; then
+              echo "::error file=$file::actions/create-github-app-token is used $uses time(s), but client-id is given $ids time(s)"
+              status=1
+            fi
+          done
+          exit "$status"
+
   build:
     needs: changes
     if: needs.changes.outputs.build == 'true'
