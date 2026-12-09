@@ -30,7 +30,7 @@ public async Task<IActionResult> OnPostEnableEmailAsync()
 }
 ```
 
-Whether each `UserManager<TUser>` method changes the security stamp is as follows (for .NET 10).
+Whether each `UserManager<TUser>` method changes the security stamp is as follows (for .NET 10 and .NET 11).
 
 | Security stamp | Methods |
 |---|---|
@@ -57,6 +57,7 @@ If they do not fit your application's requirements, handle them in the applicati
 
 - Time: lockout checks and expiration, token expiration (such as email confirmation links), and authenticator app codes use the system clock, not `TimeProvider`. Replacing `TimeProvider` does not change these times.
 - Expiration of the two-factor pending cookie: the two-factor pending cookie (`IdentityConstants.TwoFactorUserIdScheme`) expires in 5 minutes, and sliding expiration is enabled. Because of this, it can stay valid for more than 5 minutes while the user keeps entering codes.
+- The two-factor pending cookie and security stamps: Identity in .NET 11 or later validates the security stamp when it reads the two-factor pending cookie. Because of this, if the security stamp changes before the code is entered (for example, by changing the password), two-factor authentication cannot be completed, and the user has to sign in again. Identity in .NET 10 does not validate it. `BeginTwoFactorSignInAsync` includes the security stamp in the cookie so that either version can read it.
 - Recovery codes and lockout: like `TwoFactorRecoveryCodeSignInAsync`, `VerifyRecoveryCodeAsync` does not check whether the user can sign in or is locked out, and wrong codes do not count toward lockout. Check them in the Command if needed.
 - Number of email codes sent: Identity does not limit how many times a two-factor code can be sent (see [Sign-in and sign-out](02-sign-in.md#sending-a-code-by-email)).
 - Passkeys and two-factor authentication: signing in with a passkey does not require two-factor authentication (see [Sign-in and sign-out](02-sign-in.md#passkeys)).

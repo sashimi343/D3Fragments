@@ -31,7 +31,7 @@ public async Task<IActionResult> OnPostEnableEmailAsync()
 }
 ```
 
-`UserManager<TUser>` のメソッドのうち、security stamp を変えるかどうかは次のとおりです（.NET 10 の場合）。
+`UserManager<TUser>` のメソッドのうち、security stamp を変えるかどうかは次のとおりです（.NET 10・.NET 11 の場合）。
 
 | security stamp | メソッド |
 |---|---|
@@ -58,6 +58,7 @@ public async Task<IActionResult> OnPostEnableEmailAsync()
 
 - 時刻：ロックアウトの判定と解除、トークン（メールの確認用リンクなど）の期限、認証アプリのコードは、`TimeProvider` ではなくシステムの時刻を使います。`TimeProvider` を替えても、これらの時刻は変わりません。
 - 二要素認証待ちの Cookie の期限：二要素認証待ちの Cookie（`IdentityConstants.TwoFactorUserIdScheme`）の有効期限は5分で、有効期限の延長が有効です。そのため、コードの入力を続けていると、5分を超えて有効なままになることがあります。
+- 二要素認証待ちの Cookie と security stamp：.NET 11 以降の Identity は、二要素認証待ちの Cookie を読み取るときに security stamp を検証します。そのため、コードを入力する前にパスワードの変更などで security stamp が変わると、二要素認証を完了できず、ログインからやり直すことになります。.NET 10 の Identity は検証しません。`BeginTwoFactorSignInAsync` は、どちらの版でも読み取れるように Cookie に security stamp を含めます。
 - 回復コードとロックアウト：`VerifyRecoveryCodeAsync` は `TwoFactorRecoveryCodeSignInAsync` と同じく、サインインできるか・ロックアウト中かを確認せず、コードの誤りもロックアウトの回数に数えません。必要な場合は Command で確認してください。
 - メールのコードの送信回数：Identity は二要素認証のコードを送る回数を制限しません（[ログインとログアウト](02-sign-in.md#メールでコードを送る) を参照）。
 - パスキーと二要素認証：パスキーでのログインでは、二要素認証を求めません（[ログインとログアウト](02-sign-in.md#パスキー) を参照）。

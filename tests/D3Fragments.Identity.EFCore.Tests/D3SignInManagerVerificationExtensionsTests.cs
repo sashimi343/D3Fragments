@@ -538,10 +538,19 @@ public class D3SignInManagerVerificationAppContextSwitchTests
     [Fact]
     public async Task スイッチが有効なら二要素認証が必要でも失敗回数をリセットする()
     {
+#if NET11_0_OR_GREATER
+        // Identity 11 以降はスイッチを最初の使用時に一度だけ読む（static readonly）ため、プロセス内で切り替えても標準の処理には反映されない。
+        // 先に標準の処理を実行してスイッチが無効の状態で確定させ（他のテストに影響させないため）、期待値は直接与える
+        await RunAsync(original: true);
+#endif
         AppContext.SetSwitch(Switch, true);
         try
         {
+#if NET11_0_OR_GREATER
+            var expected = ("RequiresTwoFactor", 0);
+#else
             var expected = await RunAsync(original: true);
+#endif
             var actual = await RunAsync(original: false);
 
             Assert.Equal(expected, actual);

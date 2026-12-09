@@ -113,6 +113,9 @@ Pull Request の CI（`ci.yml`）で検査し、基準を満たさなければ�
 - `docs/`、`docfx/`、`assets/` などだけの変更: ビルド（ドキュメント・パッケージ作成）だけを行う
 - それ以外: ビルドに加えて、カバレッジを取りながらのテストと静的チェック（`test-quality`）を行い、
   変更されたパッケージのミューテーションテスト（`mutation`）を行う。共通の設定（`Directory.Build.props` など）やワークフローの変更では全パッケージが対象
+- テストは `net10.0` と `net11.0` の両方を対象にする（`src/` は `net10.0` だけ。`net11.0` は .NET 11 のアプリから使われたときの互換性の確認）。
+  `test-quality` は TFM ごとの matrix で並行して実行し、カバレッジと静的チェックは `net10.0` だけで行う。
+  ミューテーションテストも `net10.0` だけで行う（環境変数 `TestTargetFramework=net10.0` でテストを `net10.0` だけでビルドする）
 - `release/` ブランチ（リリース用の Pull Request）ではミューテーションテストを行わない
 - Ruleset の必須チェックは、すべてのジョブの結果をまとめる `check-success` だけにする
 - テストのログ、カバレッジ、静的チェック、ミューテーションテストの結果は、ワークフローの artifact（`test-quality`、`mutation-<パッケージ名>`）と Job Summary で確認できる
@@ -124,11 +127,12 @@ Pull Request の CI（`ci.yml`）で検査し、基準を満たさなければ�
 
 ```bash
 dotnet build D3Fragments.slnx -c Debug
-dotnet dotnet-coverage collect "dotnet test D3Fragments.slnx -c Debug --no-build" -f cobertura -o TestResults/coverage.cobertura.xml
+dotnet dotnet-coverage collect "dotnet test D3Fragments.slnx -c Debug --no-build --framework net10.0" -f cobertura -o TestResults/coverage.cobertura.xml
 dotnet reportgenerator -reports:TestResults/coverage.cobertura.xml -targetdir:TestResults/coverage -reporttypes:"TextSummary;Html" -assemblyfilters:"+D3Fragments*;-*.Tests" -classfilters:"-System.*;-Microsoft.*"
 ```
 
 - テストランナーが MTP のため、`coverlet.collector`（`--collect`）は使えない
+- CI と同じく `net10.0` だけで計測する。`net11.0` のテストは `dotnet test D3Fragments.slnx --framework net11.0` で実行する
 - `-classfilters` でソースジェネレータの生成コード（Regex、OpenAPI）を除外する
 
 ### 静的チェック
@@ -142,14 +146,21 @@ dotnet run scripts/TestQualityCheck.cs
 ### ミューテーションテスト
 
 設定はルートの `stryker-config.json`。対象の src プロジェクトをテストするテストプロジェクトのディレクトリで、パッケージごとに実行する。
+テストプロジェクトは複数の TFM を対象にしており、そのままでは Stryker が解析できないため、`TestTargetFramework` で1つに絞る
+（Stryker の `--target-framework` は netstandard2.0 のアナライザーまでその TFM でコンパイルしようとして失敗するため使わない）。
 
 ```bash
+export TestTargetFramework=net10.0
 cd tests/D3Fragments.EFCore.Tests
 dotnet dotnet-stryker -f ../../stryker-config.json --project D3Fragments.EFCore.csproj
 cd ../..
 dotnet run scripts/StrykerSummary.cs -- tests/D3Fragments.EFCore.Tests/StrykerOutput --threshold 70
 ```
 
+- Windows では Stryker が Visual Studio の MSBuild でプロジェクトを解析するため、.NET 11 SDK に対応した Visual Studio（MSBuild 18.11 以上）が必要
+- Stryker は bin を書き換えるため、実行後に通常のテストを行う前にビルドし直す
+- 複数のテストプロジェクトを指定するとき、未ビルドの状態だと Stryker の解析が時々失敗し、そのテストプロジェクトが黙って除外される。
+  先に各テストプロジェクトを `dotnet build` しておく（CI も同じ）
 - レポートは各テストプロジェクトの `StrykerOutput/`（コミットしない）。`StrykerSummary.cs` はその中の最新のレポートを集計する
 - `StrykerSummary.cs` は `ConfigureAwait(false → true)` の等価ミュータントを除いたスコアを出す。
   Stryker の `ignore-methods` は待機している呼び出しの中の変異（`SaveChangesAsync` の削除など）まで除外するため使わない

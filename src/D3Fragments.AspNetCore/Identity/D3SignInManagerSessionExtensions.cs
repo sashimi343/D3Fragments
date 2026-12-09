@@ -50,8 +50,8 @@ public static class D3SignInManagerSessionExtensions
     ///     <para xml:lang="ja">二要素認証を待っているユーザーを記録するCookieを発行する。サインインのCommandが二要素認証を必要と返したときに呼び出す。<see cref="SignInManager{TUser}.PasswordSignInAsync(TUser, string, bool, bool)"/>・<see cref="SignInManager{TUser}.ExternalLoginSignInAsync(string, string, bool, bool)"/>が<see cref="SignInResult.TwoFactorRequired"/>を返す場合のCookie側の処理。</para>
     /// </summary>
     /// <remarks>
-    ///     <para xml:lang="en">The cookie has the same contents as that of <see cref="SignInManager{TUser}"/>, so <see cref="SignInManager{TUser}.GetTwoFactorAuthenticationUserAsync"/> can read it. Nothing is issued when <see cref="IdentityConstants.TwoFactorUserIdScheme"/> is not registered.</para>
-    ///     <para xml:lang="ja">Cookieの内容は<see cref="SignInManager{TUser}"/>と同じため、<see cref="SignInManager{TUser}.GetTwoFactorAuthenticationUserAsync"/>で読み取れる。<see cref="IdentityConstants.TwoFactorUserIdScheme"/>が登録されていない場合は何も発行しない。</para>
+    ///     <para xml:lang="en">The cookie has the same contents as that of <see cref="SignInManager{TUser}"/> in ASP.NET Core Identity 11 or later, so <see cref="SignInManager{TUser}.GetTwoFactorAuthenticationUserAsync"/> can read it. When the user store supports security stamps, the cookie contains the security stamp of the user, which Identity 11 or later validates when reading the cookie. Identity 10 does not use the security stamp when reading the cookie, so the same cookie can be read in either version. Nothing is issued when <see cref="IdentityConstants.TwoFactorUserIdScheme"/> is not registered.</para>
+    ///     <para xml:lang="ja">Cookieの内容はASP.NET Core Identity 11以降の<see cref="SignInManager{TUser}"/>と同じため、<see cref="SignInManager{TUser}.GetTwoFactorAuthenticationUserAsync"/>で読み取れる。ユーザーストアがsecurity stampをサポートする場合、Cookieにはユーザーのsecurity stampが含まれ、Identity 11以降はCookieを読み取るときにそれを検証する。Identity 10はCookieを読み取るときにsecurity stampを使わないため、どちらの版でも同じCookieを読み取れる。<see cref="IdentityConstants.TwoFactorUserIdScheme"/>が登録されていない場合は何も発行しない。</para>
     /// </remarks>
     /// <typeparam name="TUser"><para xml:lang="en">The type of the user.</para><para xml:lang="ja">ユーザーの型。</para></typeparam>
     /// <param name="signInManager"><para xml:lang="en">The sign-in manager.</para><para xml:lang="ja">サインインマネージャー。</para></param>
@@ -75,6 +75,14 @@ public static class D3SignInManagerSessionExtensions
         if (loginProvider is not null)
         {
             identity.AddClaim(new Claim(ClaimTypes.AuthenticationMethod, loginProvider));
+        }
+
+        // ASP.NET Core Identity 11 以降は security stamp を含め、読み取り時に検証する（含めないと読み取れない）。
+        // Identity 10 は読み取り時にこのクレームを使わないため、どちらの版でも含めておく
+        if (signInManager.UserManager.SupportsUserSecurityStamp)
+        {
+            var stamp = await signInManager.UserManager.GetSecurityStampAsync(user).ConfigureAwait(false);
+            identity.AddClaim(new Claim(signInManager.Options.ClaimsIdentity.SecurityStampClaimType, stamp));
         }
 
         await signInManager.Context.SignInAsync(IdentityConstants.TwoFactorUserIdScheme, new ClaimsPrincipal(identity)).ConfigureAwait(false);
