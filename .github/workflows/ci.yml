@@ -176,10 +176,13 @@ jobs:
       TEST_DIR: tests/${{ matrix.package.testDir }}
       TEST_PROJECTS: ${{ join(matrix.package.testProjects, ' ') }}
       THRESHOLD: ${{ matrix.package.threshold }}
+      # Build the tests for net10.0 only (tests/Directory.Build.props). Stryker cannot analyze test projects with
+      # several target frameworks, and its target-framework option also forces it on the netstandard2.0 analyzers
+      TestTargetFramework: net10.0
     steps:
       - uses: actions/checkout@v7
 
-      # Stryker runs the tests on net10.0 only (target-framework in stryker-config.json); the SDK of global.json (11) does not include its runtime
+      # The tests run on net10.0; the SDK of global.json (11) does not include its runtime
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
@@ -192,6 +195,12 @@ jobs:
         run: |
           $testProjects = $env:TEST_PROJECTS -split ' ' | Where-Object { $_ } | ForEach-Object { '--test-project', $_ }
           Set-Location $env:TEST_DIR
+          # Build the test projects first: on a fresh checkout, Stryker's analysis of several test projects
+          # intermittently fails (the failed one is left out of the run, and its tests do not count)
+          foreach ($project in @('.') + @($env:TEST_PROJECTS -split ' ' | Where-Object { $_ })) {
+            dotnet build $project
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
           dotnet dotnet-stryker -f ../../stryker-config.json --project "$env:PACKAGE.csproj" @testProjects
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
