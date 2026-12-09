@@ -6,6 +6,7 @@
       build    : ビルド・ドキュメント・パッケージ作成が必要か
       test     : テストとテスト品質（カバレッジ・静的チェック）の検査が必要か
       mutation : ミューテーションテストを行うパッケージ（JSON 配列。matrix に渡す）
+      workflows: ワークフローの静的チェック（actionlint）が必要か
     GITHUB_OUTPUT があればそこに書き、無ければ標準出力に表示する。
     分類できないファイルは「すべて必要」とみなす（新しいディレクトリが検査から漏れないように）。
 .EXAMPLE
@@ -46,6 +47,8 @@ end {
 
     $build = $All.IsPresent
     $test = $All.IsPresent
+    # ワークフローと actionlint の設定
+    $workflows = $All.IsPresent -or [bool]($files -match '^\.github/(workflows/|actionlint\.ya?ml$)')
     $targets = [System.Collections.Generic.HashSet[string]]::new()
     foreach ($file in $files) {
         if ($file -match $noBuild) { continue }
@@ -72,7 +75,7 @@ end {
     if ($SkipMutation -or -not $test) { $targets.Clear() }
 
     $mutation = ConvertTo-Json -Compress -Depth 3 -InputObject @($packages | Where-Object { $targets.Contains($_.name) })
-    $lines = @("build=$($build.ToString().ToLowerInvariant())", "test=$($test.ToString().ToLowerInvariant())", "mutation=$mutation")
+    $lines = @("build=$($build.ToString().ToLowerInvariant())", "test=$($test.ToString().ToLowerInvariant())", "mutation=$mutation", "workflows=$($workflows.ToString().ToLowerInvariant())")
     if ($env:GITHUB_OUTPUT) { $lines | Add-Content -Path $env:GITHUB_OUTPUT -Encoding utf8 }
     $lines | Write-Output
 }
