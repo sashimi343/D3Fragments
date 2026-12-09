@@ -113,6 +113,9 @@ Pull Request の CI（`ci.yml`）で検査し、基準を満たさなければ�
 - `docs/`、`docfx/`、`assets/` などだけの変更: ビルド（ドキュメント・パッケージ作成）だけを行う
 - それ以外: ビルドに加えて、カバレッジを取りながらのテストと静的チェック（`test-quality`）を行い、
   変更されたパッケージのミューテーションテスト（`mutation`）を行う。共通の設定（`Directory.Build.props` など）やワークフローの変更では全パッケージが対象
+- テストは `net10.0` と `net11.0` の両方を対象にする（`src/` は `net10.0` だけ。`net11.0` は .NET 11 のアプリから使われたときの互換性の確認）。
+  `test-quality` は TFM ごとの matrix で並行して実行し、カバレッジと静的チェックは `net10.0` だけで行う。
+  ミューテーションテストも `net10.0` だけで行う（`stryker-config.json` の `target-framework`）
 - `release/` ブランチ（リリース用の Pull Request）ではミューテーションテストを行わない
 - Ruleset の必須チェックは、すべてのジョブの結果をまとめる `check-success` だけにする
 - テストのログ、カバレッジ、静的チェック、ミューテーションテストの結果は、ワークフローの artifact（`test-quality`、`mutation-<パッケージ名>`）と Job Summary で確認できる
@@ -124,11 +127,12 @@ Pull Request の CI（`ci.yml`）で検査し、基準を満たさなければ�
 
 ```bash
 dotnet build D3Fragments.slnx -c Debug
-dotnet dotnet-coverage collect "dotnet test D3Fragments.slnx -c Debug --no-build" -f cobertura -o TestResults/coverage.cobertura.xml
+dotnet dotnet-coverage collect "dotnet test D3Fragments.slnx -c Debug --no-build --framework net10.0" -f cobertura -o TestResults/coverage.cobertura.xml
 dotnet reportgenerator -reports:TestResults/coverage.cobertura.xml -targetdir:TestResults/coverage -reporttypes:"TextSummary;Html" -assemblyfilters:"+D3Fragments*;-*.Tests" -classfilters:"-System.*;-Microsoft.*"
 ```
 
 - テストランナーが MTP のため、`coverlet.collector`（`--collect`）は使えない
+- CI と同じく `net10.0` だけで計測する。`net11.0` のテストは `dotnet test D3Fragments.slnx --framework net11.0` で実行する
 - `-classfilters` でソースジェネレータの生成コード（Regex、OpenAPI）を除外する
 
 ### 静的チェック

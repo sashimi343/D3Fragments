@@ -1,6 +1,7 @@
 {
   "stryker-config": {
     "test-runner": "mtp",
+    "target-framework": "net10.0",
     "reporters": [ "html", "json", "progress" ],
     "thresholds": {
       "high": 80,

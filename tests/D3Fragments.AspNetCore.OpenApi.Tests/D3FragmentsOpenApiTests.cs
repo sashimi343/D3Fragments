@@ -92,7 +92,7 @@ public class D3FragmentsOpenApiTests
         await app.StartAsync(TestContext.Current.CancellationToken);
 
         var json = await app.GetTestClient().GetStringAsync("/openapi/v1.json", TestContext.Current.CancellationToken);
-        return JsonDocument.Parse(json).RootElement.Clone();
+        return JsonElement.Parse(json);
     }
 
     private static void AddTypeSafeEnumConverter(IServiceCollection services, TypeSafeEnumJsonFormat format) =>

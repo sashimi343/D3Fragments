@@ -68,9 +68,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The tests run on net10.0 and net11.0; the SDK of global.json (11) does not include the .NET 10 runtime
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
+          dotnet-version: 10.0.x
 
       - run: dotnet build D3Fragments.slnx -c Release
 

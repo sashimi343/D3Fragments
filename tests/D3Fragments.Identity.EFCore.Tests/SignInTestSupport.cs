@@ -152,11 +152,17 @@ public sealed class SignInTestHost : IDisposable
         });
 
     /// <summary>
-    /// 二要素認証待ちの状態（標準のSignInManagerが読むCookie）を設定する
+    /// 二要素認証待ちの状態（標準のSignInManagerが読むCookie）を設定する。
+    /// Identity 11以降は security stamp を検証するため含める（Identity 10 は使わない）
     /// </summary>
     public void SetTwoFactorPending(Account account) =>
         Authentication.Principals[IdentityConstants.TwoFactorUserIdScheme] =
-            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, account.Id.ToString())], IdentityConstants.TwoFactorUserIdScheme));
+            new ClaimsPrincipal(new ClaimsIdentity(
+                [
+                    new Claim(ClaimTypes.Name, account.Id.ToString()),
+                    new Claim(new ClaimsIdentityOptions().SecurityStampClaimType, account.SecurityStamp!),
+                ],
+                IdentityConstants.TwoFactorUserIdScheme));
 
     /// <summary>
     /// クライアントを二要素認証について記憶済みにする（標準のSignInManagerが読むCookie）
@@ -201,4 +207,22 @@ public sealed class NoLockoutUserManager(
     : UserManager<Account>(store, optionsAccessor, passwordHasher, userValidators, passwordValidators, keyNormalizer, errors, services, logger)
 {
     public override bool SupportsUserLockout => false;
+}
+
+/// <summary>
+/// security stamp に対応していないストアを使う場合と同じ動作にするUserManager
+/// </summary>
+public sealed class NoSecurityStampUserManager(
+    IUserStore<Account> store,
+    Microsoft.Extensions.Options.IOptions<IdentityOptions> optionsAccessor,
+    IPasswordHasher<Account> passwordHasher,
+    IEnumerable<IUserValidator<Account>> userValidators,
+    IEnumerable<IPasswordValidator<Account>> passwordValidators,
+    ILookupNormalizer keyNormalizer,
+    IdentityErrorDescriber errors,
+    IServiceProvider services,
+    Microsoft.Extensions.Logging.ILogger<UserManager<Account>> logger)
+    : UserManager<Account>(store, optionsAccessor, passwordHasher, userValidators, passwordValidators, keyNormalizer, errors, services, logger)
+{
+    public override bool SupportsUserSecurityStamp => false;
 }

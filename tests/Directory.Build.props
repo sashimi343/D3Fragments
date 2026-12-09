@@ -1,0 +1,14 @@
+<Project>
+  <Import Project="..\Directory.Build.props" />
+
+  <!--
+    src/ は net10.0 のみ。テストは net11.0 でも実行し、.NET 11 のアプリから使われたときの互換性を確かめる。
+    net11.0 では、src/ が依存するパッケージのうち共有フレームワークに含まれないものを各テストプロジェクトで
+    明示的に参照し、Directory.Packages.props の net11.0 向けの版（11.x）にそろえる。
+    （CentralPackageTransitivePinningEnabled は TFM ごとに切り替えられず、net10.0 側の推移依存を下げてしまうため使わない）
+  -->
+  <PropertyGroup>
+    <TargetFramework></TargetFramework>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+  </PropertyGroup>
+</Project>

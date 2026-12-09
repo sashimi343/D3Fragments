@@ -73,36 +73,58 @@ jobs:
           name: packages
           path: artifacts/*.nupkg
 
-  # Runs the tests with coverage and checks the quality criteria
+  # Runs the tests for each target framework of the tests (src/ targets net10.0 only; net11.0 checks the compatibility with .NET 11).
+  # The coverage and the static checks are measured with net10.0 only (src/ is the same binary in both)
   test-quality:
     needs: [changes, build]
     if: needs.changes.outputs.test == 'true'
+    name: test-quality (${{ matrix.framework }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        framework: [net10.0, net11.0]
+    env:
+      FRAMEWORK: ${{ matrix.framework }}
+      MEASURE: ${{ matrix.framework == 'net10.0' }}
     steps:
       - uses: actions/checkout@v7
 
+      # The SDK of global.json (11) does not include the .NET 10 runtime
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
+          dotnet-version: 10.0.x
 
       - run: dotnet tool restore
 
+      # Without -f: src/ must be built for its own target framework
       - run: dotnet build D3Fragments.slnx -c Debug
 
       - name: Test with coverage
+        if: env.MEASURE == 'true'
         shell: bash
         run: |
           mkdir -p TestResults
-          dotnet dotnet-coverage collect "dotnet test D3Fragments.slnx -c Debug --no-build" -f cobertura -o TestResults/coverage.cobertura.xml | tee TestResults/test.log
+          dotnet dotnet-coverage collect "dotnet test D3Fragments.slnx -c Debug --no-build --framework $FRAMEWORK" -f cobertura -o TestResults/coverage.cobertura.xml | tee TestResults/test.log
+
+      - name: Test
+        if: env.MEASURE != 'true'
+        shell: bash
+        run: |
+          mkdir -p TestResults
+          dotnet test D3Fragments.slnx -c Debug --no-build --framework "$FRAMEWORK" | tee TestResults/test.log
 
       # Source generated code (Regex, OpenAPI) is excluded by the class filters
       - name: Coverage report
+        if: env.MEASURE == 'true'
         run: >-
           dotnet reportgenerator -reports:TestResults/coverage.cobertura.xml -targetdir:TestResults/coverage
           -reporttypes:"TextSummary;JsonSummary;MarkdownSummaryGithub;Html"
           -assemblyfilters:"+D3Fragments*;-*.Tests" -classfilters:"-System.*;-Microsoft.*"
 
       - name: Check branch coverage
+        if: env.MEASURE == 'true'
         shell: pwsh
         run: |
           # D3Fragments.Analyzers.CodeFixes has unreachable code (defensive branches)
@@ -123,14 +145,15 @@ jobs:
           if ($failed) { exit 1 }
 
       - name: Static checks
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.MEASURE == 'true' }}
         shell: bash
         run: dotnet run scripts/TestQualityCheck.cs | tee TestResults/test-quality-check.txt
 
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: test-quality
+          name: test-quality-${{ matrix.framework }}
+          if-no-files-found: ignore
           path: |
             TestResults/test.log
             TestResults/coverage-check.txt
@@ -156,9 +179,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Stryker runs the tests on net10.0 only (target-framework in stryker-config.json); the SDK of global.json (11) does not include its runtime
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
+          dotnet-version: 10.0.x
 
       - run: dotnet tool restore
 

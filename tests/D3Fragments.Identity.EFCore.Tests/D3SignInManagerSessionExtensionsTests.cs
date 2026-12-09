@@ -19,12 +19,22 @@ public class D3SignInManagerSessionExtensionsTests
     private static readonly HashSet<string> UserSpecificClaimTypes =
         [ClaimTypes.NameIdentifier, ClaimTypes.Name, new ClaimsIdentityOptions().SecurityStampClaimType];
 
+    // Identity 10 は二要素認証待ちのCookieに security stamp を含めないが、D3 は Identity 11 以降で読み取れるよう常に含める。
+    // Identity 10 ではそのクレームを比較から除く（含まれることは Identity 11 での比較で確かめる）
+    private static bool IsIgnoredClaim(string? scheme, Claim claim) =>
+#if NET11_0_OR_GREATER
+        false;
+#else
+        scheme == IdentityConstants.TwoFactorUserIdScheme && claim.Type == new ClaimsIdentityOptions().SecurityStampClaimType;
+#endif
+
     private static string Describe(RecordingAuthenticationService authentication) =>
         string.Join(
             " | ",
             authentication.Calls.Select(call =>
             {
                 var claims = (call.Principal?.Claims ?? [])
+                    .Where(x => !IsIgnoredClaim(call.Scheme, x))
                     .Select(x => UserSpecificClaimTypes.Contains(x.Type) ? $"{x.Type}=*" : $"{x.Type}={x.Value}")
                     .Order(StringComparer.Ordinal);
                 return $"{call.Kind} {call.Scheme} persistent={call.Properties?.IsPersistent} [{string.Join(", ", claims)}]";
@@ -247,6 +257,39 @@ public class D3SignInManagerSessionExtensionsTests
         Assert.Null(await host.RunWithHttpContextAsync((_, signInManager, _) => signInManager.GetTwoFactorClientRememberedUserIdAsync()));
         host.SetClientRemembered(account);
         Assert.Equal(account.Id.ToString(), await host.RunWithHttpContextAsync((_, signInManager, _) => signInManager.GetTwoFactorClientRememberedUserIdAsync()));
+    }
+
+    [Fact]
+    public async Task 待機のCookieにユーザーのsecurity_stampを含める()
+    {
+        using var host = new SignInTestHost();
+        await host.CreateUserAsync();
+
+        var stamp = await host.RunWithHttpContextAsync(async (_, signInManager, user) =>
+        {
+            await signInManager.BeginTwoFactorSignInAsync(user);
+            return await signInManager.UserManager.GetSecurityStampAsync(user);
+        });
+
+        var pending = host.Authentication.Principals[IdentityConstants.TwoFactorUserIdScheme];
+        Assert.Equal(stamp, pending.FindFirstValue(new ClaimsIdentityOptions().SecurityStampClaimType));
+    }
+
+    [Fact]
+    public async Task security_stampに対応しないストアなら待機のCookieにsecurity_stampを含めずに読み取れる()
+    {
+        using var host = new SignInTestHost(configureBuilder: builder => builder.AddUserManager<NoSecurityStampUserManager>());
+        var account = await host.CreateUserAsync();
+
+        var pendingUserId = await host.RunWithHttpContextAsync(async (_, signInManager, user) =>
+        {
+            await signInManager.BeginTwoFactorSignInAsync(user);
+            return (await signInManager.GetTwoFactorAuthenticationUserAsync())?.Id;
+        });
+
+        Assert.Equal(account.Id, pendingUserId);
+        var pending = host.Authentication.Principals[IdentityConstants.TwoFactorUserIdScheme];
+        Assert.Null(pending.FindFirst(new ClaimsIdentityOptions().SecurityStampClaimType));
     }
 
     [Fact]
