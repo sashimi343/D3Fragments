@@ -37,7 +37,8 @@ jobs:
           } else {
             # The checkout is the merge commit, whose first parent is the base branch.
             # Release pull requests only change version numbers, so they skip mutation testing.
-            $files = git diff --name-only HEAD^1 HEAD
+            # --no-renames: classify both the old and the new path of a moved file
+            $files = git diff --name-only --no-renames HEAD^1 HEAD
             if ($LASTEXITCODE) { exit 1 }
             $files | ./scripts/CiPlan.ps1 -SkipMutation:($env:HEAD_REF.StartsWith('release/'))
           }
@@ -169,8 +170,9 @@ jobs:
       - name: Check mutation score
         shell: bash
         run: |
-          dotnet run scripts/StrykerSummary.cs -- "$TEST_DIR/StrykerOutput" --threshold "$THRESHOLD" | tee "$TEST_DIR/StrykerOutput/summary.txt"
-          status=${PIPESTATUS[0]}
+          # Capture the failure (bash runs with -e -o pipefail) so that the summary is written before exiting
+          status=0
+          dotnet run scripts/StrykerSummary.cs -- "$TEST_DIR/StrykerOutput" --threshold "$THRESHOLD" | tee "$TEST_DIR/StrykerOutput/summary.txt" || status=$?
           { echo "### Mutation: $PACKAGE"; echo '```'; cat "$TEST_DIR/StrykerOutput/summary.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
