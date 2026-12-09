@@ -8,8 +8,43 @@ on:
 permissions:
   contents: read
 
+# A new push to the same pull request cancels the previous run (mutation testing is expensive)
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
+  # Decides which jobs to run from the changed files (scripts/CiPlan.ps1)
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      test: ${{ steps.plan.outputs.test }}
+      mutation: ${{ steps.plan.outputs.mutation }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - id: plan
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          if ($env:EVENT_NAME -ne 'pull_request') {
+            ./scripts/CiPlan.ps1 -All
+          } else {
+            # The checkout is the merge commit, whose first parent is the base branch.
+            # Release pull requests only change version numbers, so they skip mutation testing.
+            $files = git diff --name-only HEAD^1 HEAD
+            if ($LASTEXITCODE) { exit 1 }
+            $files | ./scripts/CiPlan.ps1 -SkipMutation:($env:HEAD_REF.StartsWith('release/'))
+          }
+
   build:
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -19,8 +54,6 @@ jobs:
           global-json-file: global.json
 
       - run: dotnet build D3Fragments.slnx -c Release
-
-      - run: dotnet test D3Fragments.slnx -c Release --no-build
 
       # Detect broken links and xrefs in the documentation (not deployed)
       - run: dotnet tool restore
@@ -38,3 +71,120 @@ jobs:
         with:
           name: packages
           path: artifacts/*.nupkg
+
+  # Runs the tests with coverage and checks the quality criteria
+  test-quality:
+    needs: [changes, build]
+    if: needs.changes.outputs.test == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - run: dotnet tool restore
+
+      - run: dotnet build D3Fragments.slnx -c Debug
+
+      - name: Test with coverage
+        shell: bash
+        run: |
+          mkdir -p TestResults
+          dotnet dotnet-coverage collect "dotnet test D3Fragments.slnx -c Debug --no-build" -f cobertura -o TestResults/coverage.cobertura.xml | tee TestResults/test.log
+
+      # Source generated code (Regex, OpenAPI) is excluded by the class filters
+      - name: Coverage report
+        run: >-
+          dotnet reportgenerator -reports:TestResults/coverage.cobertura.xml -targetdir:TestResults/coverage
+          -reporttypes:"TextSummary;JsonSummary;MarkdownSummaryGithub;Html"
+          -assemblyfilters:"+D3Fragments*;-*.Tests" -classfilters:"-System.*;-Microsoft.*"
+
+      - name: Check branch coverage
+        shell: pwsh
+        run: |
+          # D3Fragments.Analyzers.CodeFixes has unreachable code (defensive branches)
+          $thresholds = @{ 'D3Fragments.Analyzers.CodeFixes' = 70 }
+          $failed = $false
+          $lines = foreach ($assembly in (Get-Content TestResults/coverage/Summary.json -Raw | ConvertFrom-Json).coverage.assemblies) {
+            $coverage = $assembly.branchcoverage ?? 100
+            $threshold = $thresholds[$assembly.name] ?? 80
+            $failed = $failed -or $coverage -lt $threshold
+            '{0}: {1}% (threshold {2}%: {3})' -f $assembly.name, $coverage, $threshold, ($coverage -lt $threshold ? 'FAILED' : 'passed')
+          }
+          $lines | Tee-Object TestResults/coverage-check.txt
+          Get-Content TestResults/coverage/SummaryGithub.md | Add-Content $env:GITHUB_STEP_SUMMARY
+          if ($failed) { exit 1 }
+
+      - name: Static checks
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: dotnet run scripts/TestQualityCheck.cs | tee TestResults/test-quality-check.txt
+
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-quality
+          path: |
+            TestResults/test.log
+            TestResults/coverage-check.txt
+            TestResults/test-quality-check.txt
+            TestResults/coverage/
+
+  # Mutation testing for each changed package
+  mutation:
+    needs: [changes, test-quality]
+    if: needs.changes.outputs.mutation != '[]'
+    name: mutation (${{ matrix.package.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.changes.outputs.mutation) }}
+    env:
+      PACKAGE: ${{ matrix.package.name }}
+      TEST_DIR: tests/${{ matrix.package.testDir }}
+      TEST_PROJECTS: ${{ join(matrix.package.testProjects, ' ') }}
+      THRESHOLD: ${{ matrix.package.threshold }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - run: dotnet tool restore
+
+      - name: Run Stryker
+        shell: pwsh
+        run: |
+          $testProjects = $env:TEST_PROJECTS -split ' ' | Where-Object { $_ } | ForEach-Object { '--test-project', $_ }
+          Set-Location $env:TEST_DIR
+          dotnet dotnet-stryker -f ../../stryker-config.json --project "$env:PACKAGE.csproj" @testProjects
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      # Score without equivalent (ConfigureAwait) and static mutants; the survivors are listed for review
+      - name: Check mutation score
+        shell: bash
+        run: |
+          dotnet run scripts/StrykerSummary.cs -- "$TEST_DIR/StrykerOutput" --threshold "$THRESHOLD" | tee "$TEST_DIR/StrykerOutput/summary.txt"
+          status=${PIPESTATUS[0]}
+          { echo "### Mutation: $PACKAGE"; echo '```'; cat "$TEST_DIR/StrykerOutput/summary.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mutation-${{ matrix.package.name }}
+          path: ${{ env.TEST_DIR }}/StrykerOutput/
+
+  # The only required status check of the main branch ruleset
+  check-success:
+    if: always()
+    needs: [changes, build, test-quality, mutation]
+    runs-on: ubuntu-latest
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1

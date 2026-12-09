@@ -94,8 +94,31 @@ dotnet docfx serve _site   # http://localhost:8080
 
 ## テスト品質の確認
 
-手動で実行する（CI には未組み込み）。合格ラインはパッケージごとに分岐カバレッジ 80% 以上、ミューテーションスコア 70% 以上。
-`D3Fragments.Analyzers.CodeFixes` は到達しないコードのため基準未満を許容している。ツールは `dotnet tool restore` で入る。
+Pull Request の CI（`ci.yml`）で検査し、基準を満たさなければ失敗する。ローカルでは以下の手順で同じ計測ができる。ツールは `dotnet tool restore` で入る。
+
+| 指標 | 基準（パッケージごと） | `D3Fragments.Analyzers.CodeFixes` |
+|---|---|---|
+| 分岐カバレッジ | 80% 以上 | 70% 以上 |
+| ミューテーションスコア（`StrykerSummary.cs` の集計） | 70% 以上 | 60% 以上 |
+| 静的チェック（`TestQualityCheck.cs`） | 指摘 0 件 | 同じ |
+
+- `D3Fragments.Analyzers.CodeFixes` は到達しないコード（防御的な分岐）があるため基準を下げている
+- 閾値は、分岐カバレッジが `ci.yml`、ミューテーションスコアが `scripts/CiPlan.ps1` にある
+
+### CI での実行
+
+`scripts/CiPlan.ps1` が変更されたファイルから実行するジョブを決める。
+
+- `demo/`、`dev-docs/`、`.github/`（`ci.yml` 以外）、README などだけの変更: ビルドもテストも行わない
+- `docs/`、`docfx/`、`assets/` などだけの変更: ビルド（ドキュメント・パッケージ作成）だけを行う
+- それ以外: ビルドに加えて、カバレッジを取りながらのテストと静的チェック（`test-quality`）を行い、
+  変更されたパッケージのミューテーションテスト（`mutation`）を行う。共通の設定（`Directory.Build.props` など）やワークフローの変更では全パッケージが対象
+- `release/` ブランチ（リリース用の Pull Request）ではミューテーションテストを行わない
+- Ruleset の必須チェックは、すべてのジョブの結果をまとめる `check-success` だけにする
+- テストのログ、カバレッジ、静的チェック、ミューテーションテストの結果は、ワークフローの artifact（`test-quality`、`mutation-<パッケージ名>`）と Job Summary で確認できる
+
+ミューテーションテストの生存が誤検知（下記の Stryker が有効化できない変異）で基準を下回ったときは、
+手で変異を入れてテストが失敗することを確かめ、`// Stryker disable once <mutator> : <理由>` で除外する。
 
 ### カバレッジ
 
@@ -131,7 +154,7 @@ dotnet run scripts/StrykerSummary.cs -- tests/D3Fragments.EFCore.Tests/StrykerOu
 - `StrykerSummary.cs` は `ConfigureAwait(false → true)` の等価ミュータントを除いたスコアを出す。
   Stryker の `ignore-methods` は待機している呼び出しの中の変異（`SaveChangesAsync` の削除など）まで除外するため使わない
 - 次の変異は Stryker が有効化できず、誤って「生存」になる。手で変異を入れてテストが失敗するか確かめる
-  - static 初期化子の中（集計結果に `(static)` と表示される）や、static 初期化から呼ばれる処理（`TypeSafeEnum` の登録など）
+  - static 初期化子の中（集計結果に `(static)` と表示され、スコアの計算から除く）や、static 初期化から呼ばれる処理（`TypeSafeEnum` の登録など。スコアに含まれる）
   - EF Core のモデル構築（規約、`OnModelCreating`、`ConfigureConventions`）。モデルがプロセス内でキャッシュされるため
   - アナライザーの `RegisterCompilationStartAction` の中（規則の登録を行うかどうかの早期リターンなど）
 - `D3Fragments.AspNetCore` の Identity 用の拡張メソッド（`D3Fragments.AspNetCore.Identity`）のテストは、記録用の認証サービスで標準の `SignInManager` と比べるため `D3Fragments.Identity.EFCore.Tests` にある。
