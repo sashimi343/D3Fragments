@@ -8,8 +8,9 @@
 //   - ConfigureAwait(false) -> true mutants are equivalent (no synchronization context in tests) and are excluded
 //     from the adjusted score. Stryker's ignore-methods cannot be used for this: it also ignores every mutant inside
 //     the awaited call (e.g. removing "await unitOfWork.SaveChangesAsync(...)").
-//   - Survivors in a static context (static initializers) are marked "static": Stryker cannot activate them,
-//     so verify them by applying the mutation by hand. EF Core model building has the same problem but is not flagged.
+//   - Mutants in a static context (static initializers) are excluded from the adjusted score and listed as "(static)":
+//     Stryker cannot activate them, so verify survivors by applying the mutation by hand.
+//     EF Core model building has the same problem but is not flagged, so it stays in the score.
 #:property PublishAot=false
 #:property TreatWarningsAsErrors=false
 #:property EnableNETAnalyzers=false
@@ -55,7 +56,7 @@ foreach (var input in inputs)
     var report = document.RootElement;
     var projectRoot = report.TryGetProperty("projectRoot", out var rootElement) ? rootElement.GetString() : null;
 
-    int killed = 0, survived = 0, noCoverage = 0, configureAwait = 0;
+    int killed = 0, survived = 0, noCoverage = 0, configureAwait = 0, staticCount = 0;
     var survivors = new List<string>();
     foreach (var file in report.GetProperty("files").EnumerateObject())
     {
@@ -78,20 +79,24 @@ foreach (var input in inputs)
                 continue;
             }
 
+            var isStatic = mutant.TryGetProperty("static", out var staticElement) && staticElement.ValueKind == JsonValueKind.True;
+            if (isStatic)
+            {
+                staticCount++;
+            }
             switch (status)
             {
                 case "Killed" or "Timeout":
-                    killed++;
+                    killed += isStatic ? 0 : 1;
                     continue;
                 case "Survived":
-                    survived++;
+                    survived += isStatic ? 0 : 1;
                     break;
                 default:
-                    noCoverage++;
+                    noCoverage += isStatic ? 0 : 1;
                     break;
             }
 
-            var isStatic = mutant.TryGetProperty("static", out var staticElement) && staticElement.ValueKind == JsonValueKind.True;
             var replacement = mutant.TryGetProperty("replacement", out var r) ? r.GetString() : "";
             survivors.Add($"  [{status}] {path.Replace('\\', '/')}:{start.GetProperty("line").GetInt32()} {mutant.GetProperty("mutatorName").GetString()}"
                 + $"{(isStatic ? " (static)" : "")} -> '{Truncate(replacement, 50)}' | {Truncate(line.Trim(), 100)}");
@@ -100,12 +105,10 @@ foreach (var input in inputs)
 
     var total = killed + survived + noCoverage;
     var adjusted = total == 0 ? 100 : 100.0 * killed / total;
-    // Stryker's own score counts the ConfigureAwait mutants (they almost always survive)
-    var raw = total + configureAwait == 0 ? 100 : 100.0 * killed / (total + configureAwait);
 
     Console.WriteLine($"== {projectRoot ?? reportPath}");
-    Console.WriteLine($"Killed {killed}, Survived {survived}, NoCoverage {noCoverage}, ConfigureAwait equivalents excluded {configureAwait}");
-    Console.WriteLine($"Score: {adjusted:F1}% (before excluding ConfigureAwait: {raw:F1}%)");
+    Console.WriteLine($"Killed {killed}, Survived {survived}, NoCoverage {noCoverage}, excluded: ConfigureAwait equivalents {configureAwait}, static {staticCount}");
+    Console.WriteLine($"Score: {adjusted:F1}%{(threshold is { } th ? $" (threshold {th:F1}%: {(adjusted < th ? "FAILED" : "passed")})" : "")}");
     foreach (var survivor in survivors)
     {
         Console.WriteLine(survivor);
