@@ -117,6 +117,9 @@ Pull Request の CI（`ci.yml`）で検査し、基準を満たさなければ�
   `test-quality` は TFM ごとの matrix で並行して実行し、カバレッジと静的チェックは `net10.0` だけで行う。
   ミューテーションテストも `net10.0` だけで行う（環境変数 `TestTargetFramework=net10.0` でテストを `net10.0` だけでビルドする）
 - `release/` ブランチ（リリース用の Pull Request）ではミューテーションテストを行わない
+- `.github/workflows/` か `.github/actionlint.yaml` の変更があれば、ワークフローを actionlint で検査する（`actionlint`）。
+  `bash` のステップは shellcheck でも検査されるが、`pwsh` のステップの中身は検査されない。
+  actionlint が内蔵するアクションの定義が古いことによる誤検知は `.github/actionlint.yaml` で除外している（actionlint の更新時に見直す）
 - Ruleset の必須チェックは、すべてのジョブの結果をまとめる `check-success` だけにする
 - テストのログ、カバレッジ、静的チェック、ミューテーションテストの結果は、ワークフローの artifact（`test-quality`、`mutation-<パッケージ名>`）と Job Summary で確認できる
 
