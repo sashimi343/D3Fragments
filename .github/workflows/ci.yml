@@ -107,13 +107,17 @@ jobs:
         run: |
           # D3Fragments.Analyzers.CodeFixes has unreachable code (defensive branches)
           $thresholds = @{ 'D3Fragments.Analyzers.CodeFixes' = 70 }
-          $failed = $false
-          $lines = foreach ($assembly in (Get-Content TestResults/coverage/Summary.json -Raw | ConvertFrom-Json).coverage.assemblies) {
+          $assemblies = (Get-Content TestResults/coverage/Summary.json -Raw | ConvertFrom-Json).coverage.assemblies
+          # Every project under src (except the analyzer packaging project, which has no code) must be measured
+          $missing = Get-ChildItem src -Recurse -Filter *.csproj | ForEach-Object BaseName |
+            Where-Object { $_ -ne 'D3Fragments.Analyzers.Package' -and $_ -notin $assemblies.name }
+          $failed = [bool]$missing
+          $lines = @($missing | ForEach-Object { "${_}: not measured (FAILED)" }) + @(foreach ($assembly in $assemblies) {
             $coverage = $assembly.branchcoverage ?? 100
             $threshold = $thresholds[$assembly.name] ?? 80
             $failed = $failed -or $coverage -lt $threshold
             '{0}: {1}% (threshold {2}%: {3})' -f $assembly.name, $coverage, $threshold, ($coverage -lt $threshold ? 'FAILED' : 'passed')
-          }
+          })
           $lines | Tee-Object TestResults/coverage-check.txt
           Get-Content TestResults/coverage/SummaryGithub.md | Add-Content $env:GITHUB_STEP_SUMMARY
           if ($failed) { exit 1 }
