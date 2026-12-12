@@ -1,11 +1,12 @@
-using Verifier = D3Fragments.Analyzers.Tests.Helpers.AnalyzerVerifier<D3Fragments.Analyzers.Rules.RepositoryFindAsyncAnalyzer>;
+using Verifier = D3Fragments.Analyzers.Tests.Helpers.AnalyzerVerifier<D3Fragments.Analyzers.Rules.RepositoryAggregateQueryAnalyzer>;
 
 namespace D3Fragments.Analyzers.Tests.Rules;
 
-public sealed class RepositoryFindAsyncAnalyzerTests
+public sealed class RepositoryAggregateQueryAnalyzerTests
 {
     private const string Types = """
         using System.Collections.Generic;
+        using System.Linq;
         using System.Threading;
         using System.Threading.Tasks;
         using D3Fragments;
@@ -60,18 +61,30 @@ public sealed class RepositoryFindAsyncAnalyzerTests
     }
 
     [Fact]
-    public async Task OverriddenFindAsync_DoesNotReport()
+    public async Task OverriddenFindAsyncOnly_ReportsDiagnostic()
     {
         const string source = Types + """
-            public abstract class BookshelfRepositoryBase(AppDbContext dbContext) : RepositoryBase<AppDbContext, Bookshelf>(dbContext)
+            public sealed class {|DFR0015:BookshelfRepository|}(AppDbContext dbContext) : RepositoryBase<AppDbContext, Bookshelf>(dbContext)
             {
                 public override Task<Bookshelf?> FindAsync(UuidV7 id, CancellationToken cancellationToken) =>
                     Set.Include(x => x.Books).SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
             }
+            """;
+
+        await Verifier.VerifyAsync(source);
+    }
+
+    [Fact]
+    public async Task OverriddenAggregateQuery_DoesNotReport()
+    {
+        const string source = Types + """
+            public abstract class BookshelfRepositoryBase(AppDbContext dbContext) : RepositoryBase<AppDbContext, Bookshelf>(dbContext)
+            {
+                protected override IQueryable<Bookshelf> AggregateQuery => Set.Include(x => x.Books);
+            }
             public sealed class BookshelfRepository(AppDbContext dbContext) : RepositoryBase<AppDbContext, Bookshelf>(dbContext)
             {
-                public override Task<Bookshelf?> FindAsync(UuidV7 id, CancellationToken cancellationToken) =>
-                    Set.Include(x => x.Books).SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
+                protected override IQueryable<Bookshelf> AggregateQuery => Set.Include(x => x.Books);
             }
             public sealed class DerivedBookshelfRepository(AppDbContext dbContext) : BookshelfRepositoryBase(dbContext);
             """;

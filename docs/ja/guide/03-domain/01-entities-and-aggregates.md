@@ -95,6 +95,14 @@ ASP.NET Core のルートパラメーターにもそのまま使えます。
 | `CountAsync(cancellationToken)` | 集約の件数を取得する |
 | `ExistsAsync(id, cancellationToken)` | 集約が存在するかどうかを、集約を読み込まずに判定する |
 
+また、拡張メソッドの `FindOrThrowAsync(id, cancellationToken)` も使えます。
+`FindOrThrowAsync` は、集約が見つからない場合に `EntityNotFoundException` をスローします。
+例外のメッセージには集約の型名と ID が入ります。
+集約が見つからなくてもエラーにしない場合は、`FindAsync` を使い、結果が `null` かどうかを確認します。
+
+`FindOrThrowAsync` は集約の所有者を確認しません。
+他のユーザーの集約も「見つからない」として扱いたい場合（集約が存在するかどうかを隠したい場合）は、`FindAsync` で取得してから所有者を確認し、自分で `EntityNotFoundException` をスローしてください。
+
 ```csharp
 public interface IBookRepository : IRepository<Book>
 {
@@ -141,8 +149,7 @@ public sealed class Book : AggregateRoot
 
 ```csharp
 // Handler での使い方
-var book = await books.FindAsync(request.BookId, cancellationToken)
-    ?? throw new EntityNotFoundException(nameof(Book));
+var book = await books.FindOrThrowAsync(request.BookId, cancellationToken);
 books.Delete(book.IssueDeletionToken());
 ```
 
@@ -153,4 +160,5 @@ books.Delete(book.IssueDeletionToken());
 - @D3Fragments.EntityBase
 - @D3Fragments.UuidV7
 - <xref:D3Fragments.IRepository`1>
+- @D3Fragments.RepositoryExtensions
 - <xref:D3Fragments.DeletionToken`1>

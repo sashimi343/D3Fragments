@@ -95,6 +95,14 @@ By deriving from `IRepository<TAggregate>`, the following operations are already
 | `CountAsync(cancellationToken)` | Gets the number of aggregates |
 | `ExistsAsync(id, cancellationToken)` | Determines whether the aggregate exists without loading it |
 
+You can also use the extension method `FindOrThrowAsync(id, cancellationToken)`.
+`FindOrThrowAsync` throws `EntityNotFoundException` when the aggregate is not found.
+The exception message contains the type name of the aggregate and the ID.
+If a missing aggregate is not an error, use `FindAsync` and check whether the result is `null`.
+
+`FindOrThrowAsync` does not check the owner of the aggregate.
+If aggregates of other users must also be treated as "not found" (to hide whether the aggregate exists), get the aggregate with `FindAsync`, check the owner, and throw `EntityNotFoundException` yourself.
+
 ```csharp
 public interface IBookRepository : IRepository<Book>
 {
@@ -141,8 +149,7 @@ public sealed class Book : AggregateRoot
 
 ```csharp
 // Usage in a handler
-var book = await books.FindAsync(request.BookId, cancellationToken)
-    ?? throw new EntityNotFoundException(nameof(Book));
+var book = await books.FindOrThrowAsync(request.BookId, cancellationToken);
 books.Delete(book.IssueDeletionToken());
 ```
 
@@ -153,4 +160,5 @@ books.Delete(book.IssueDeletionToken());
 - @D3Fragments.EntityBase
 - @D3Fragments.UuidV7
 - <xref:D3Fragments.IRepository`1>
+- @D3Fragments.RepositoryExtensions
 - <xref:D3Fragments.DeletionToken`1>

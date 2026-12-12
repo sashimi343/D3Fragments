@@ -5,11 +5,11 @@ using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace D3Fragments.Analyzers.Rules;
 
-// DFR0015: 子エンティティを含む集約のリポジトリで FindAsync をオーバーライドしていない
+// DFR0015: 子エンティティを含む集約のリポジトリで AggregateQuery をオーバーライドしていない
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class RepositoryFindAsyncAnalyzer : DiagnosticAnalyzer
+public sealed class RepositoryAggregateQueryAnalyzer : DiagnosticAnalyzer
 {
-    private const string FindAsyncName = "FindAsync";
+    private const string AggregateQueryName = "AggregateQuery";
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(DiagnosticDescriptors.DFR0015);
@@ -36,7 +36,7 @@ public sealed class RepositoryFindAsyncAnalyzer : DiagnosticAnalyzer
             || type.IsAbstract
             || type.FindBaseType(knownTypes.RepositoryBase) is not { } repositoryBase
             || repositoryBase.TypeArguments[1] is not INamedTypeSymbol aggregate
-            || OverridesFindAsync(type, repositoryBase))
+            || OverridesAggregateQuery(type, repositoryBase))
         {
             return;
         }
@@ -56,11 +56,11 @@ public sealed class RepositoryFindAsyncAnalyzer : DiagnosticAnalyzer
     }
 
     // 派生クラス自身か、RepositoryBase までの中間の基底クラスがオーバーライドしていればよい
-    private static bool OverridesFindAsync(INamedTypeSymbol type, INamedTypeSymbol repositoryBase)
+    private static bool OverridesAggregateQuery(INamedTypeSymbol type, INamedTypeSymbol repositoryBase)
     {
         for (var current = type; current is not null && !SymbolEqualityComparer.Default.Equals(current, repositoryBase); current = current.BaseType)
         {
-            if (current.GetMembers(FindAsyncName).OfType<IMethodSymbol>().Any(m => m.IsOverride))
+            if (current.GetMembers(AggregateQueryName).OfType<IPropertySymbol>().Any(p => p.IsOverride))
             {
                 return true;
             }

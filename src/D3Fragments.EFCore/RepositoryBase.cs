@@ -7,8 +7,8 @@ namespace D3Fragments.EFCore;
 ///     <para xml:lang="ja"><see cref="IRepository{TAggregate, TId}"/>のEF Core実装の基底クラス。各メソッドは<typeparamref name="TContext"/>の追跡状態を変更するのみで、保存はUnit of Workが行う。例外は<see cref="ExecuteImmediateAsync{T}"/>のみで、未保存の変更をCommitせずに保存する。</para>
 /// </summary>
 /// <remarks>
-///     <para xml:lang="en">Aggregates must be loaded with change tracking enabled. Changes to an aggregate loaded with <c>AsNoTracking()</c> are silently lost. Override <see cref="FindAsync"/> to load child entities (e.g. with <c>Include</c>).</para>
-///     <para xml:lang="ja">集約は変更追跡を有効にしたまま取得すること。<c>AsNoTracking()</c>で取得した集約への変更は、エラーにならず失われる。子エンティティを読み込む場合は<see cref="FindAsync"/>をオーバーライドする（<c>Include</c>等）。</para>
+///     <para xml:lang="en">Aggregates must be loaded with change tracking enabled. Changes to an aggregate loaded with <c>AsNoTracking()</c> are silently lost. To load child entities, override <see cref="AggregateQuery"/> (e.g. with <c>Include</c>) and use it in custom query methods as well.</para>
+///     <para xml:lang="ja">集約は変更追跡を有効にしたまま取得すること。<c>AsNoTracking()</c>で取得した集約への変更は、エラーにならず失われる。子エンティティを読み込む場合は<see cref="AggregateQuery"/>をオーバーライドし（<c>Include</c>等）、独自の取得メソッドでも使うこと。</para>
 /// </remarks>
 /// <typeparam name="TContext">
 ///     <para xml:lang="en">The type of the <see cref="DbContext"/>.</para>
@@ -43,9 +43,23 @@ public abstract class RepositoryBase<TContext, TAggregate, TId>(TContext dbConte
     /// </summary>
     protected DbSet<TAggregate> Set => DbContext.Set<TAggregate>();
 
+    /// <summary>
+    ///     <para xml:lang="en">Gets the query that loads the whole aggregate, including its child entities. <see cref="FindAsync"/> uses it, and custom query methods should start from it as well. The default is <see cref="Set"/>, which loads only the aggregate root.</para>
+    ///     <para xml:lang="ja">子エンティティを含めて集約全体を読み込むクエリを取得する。<see cref="FindAsync"/>はこのクエリを使い、独自の取得メソッドもこのクエリから始めること。既定値は集約ルートだけを読み込む<see cref="Set"/>。</para>
+    /// </summary>
+    /// <remarks>
+    ///     <para xml:lang="en">Override it with <c>Include</c> when the aggregate has child entities. Do not use <c>AsNoTracking()</c>.</para>
+    ///     <para xml:lang="ja">集約が子エンティティを持つ場合は、<c>Include</c>を使ってオーバーライドする。<c>AsNoTracking()</c>は使わないこと。</para>
+    /// </remarks>
+    protected virtual IQueryable<TAggregate> AggregateQuery => Set;
+
     /// <inheritdoc />
-    public virtual async Task<TAggregate?> FindAsync(TId id, CancellationToken cancellationToken) =>
-        await Set.FindAsync([id], cancellationToken).ConfigureAwait(false);
+    /// <remarks>
+    ///     <para xml:lang="en">Queries the database with <see cref="AggregateQuery"/> every time, even if the aggregate is already tracked. An aggregate that has been added but not yet saved is not found.</para>
+    ///     <para xml:lang="ja">集約が追跡中であっても、毎回<see cref="AggregateQuery"/>でデータベースに問い合わせる。追加済みで未保存の集約は見つからない。</para>
+    /// </remarks>
+    public virtual Task<TAggregate?> FindAsync(TId id, CancellationToken cancellationToken) =>
+        AggregateQuery.SingleOrDefaultAsync(x => x.Id.Equals(id), cancellationToken);
 
     /// <inheritdoc />
     public virtual void Add(TAggregate aggregate) => Set.Add(aggregate);

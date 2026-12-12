@@ -70,7 +70,7 @@ using D3Fragments;
 | [DFR0012: Pipeline Behavior 以外で保存・トランザクションを操作しないでください](DFR0012.md) | Pipeline Behavior・DbContext・Unit of Work 以外のクラスで、変更の保存やトランザクションの操作が行われています。保存とトランザクションの制御は Pipeline Behavior が一括して行うべきです。 |
 | [DFR0013: エンティティに対して Update・Attach を呼び出さないでください](DFR0013.md) | エンティティに対して EF Core の `Update`・`Attach` が呼び出されています。キーが設定済みのエンティティが既存の行として扱われ、子エンティティが正しく保存されない可能性があります。 |
 | [DFR0014: リポジトリで変更追跡を無効にしないでください](DFR0014.md) | リポジトリで `AsNoTracking()` 等により変更追跡が無効にされています。取得した集約への変更がエラーにならずに失われる可能性があります。 |
-| [DFR0015: 子エンティティを含む集約のリポジトリでは FindAsync をオーバーライドしてください](DFR0015.md) | 子エンティティを含む集約のリポジトリが `FindAsync` をオーバーライドしていません。既定の `FindAsync` は子エンティティを読み込まないため、集約の整合性を壊す可能性があります。 |
+| [DFR0015: 子エンティティを含む集約のリポジトリでは AggregateQuery をオーバーライドしてください](DFR0015.md) | 子エンティティを含む集約のリポジトリが `AggregateQuery` をオーバーライドしていません。既定の `AggregateQuery` は子エンティティを読み込まないため、集約の整合性を壊す可能性があります。 |
 | [DFR0016: リクエスト型は ICommand と IQuery のどちらか一方を実装してください](DFR0016.md) | リクエスト型が Command と Query のどちらのインターフェースも実装していないか、両方を実装しています。変更が保存されるかどうかを型から判断できず、Handler の登録時に例外となります。 |
 | [DFR0017: DBへの書き込みとCookieの操作を同時に行う SignInManager のメソッドを呼び出さないでください](DFR0017.md) | ASP.NET Core Identity の `SignInManager` の、DBへの書き込みとCookieの操作を1回の呼び出しで行うメソッドが呼び出されています。DBへの書き込みは Command で、Cookieの発行はプレゼンテーション層で行うべきです。 |
 | [DFR0018: Handler から Command を実行するときは IIsolatedRequestExecutor を使ってください](DFR0018.md) | Command の Handler・Commit 前のドメインイベントハンドラが、Command を同じスコープで実行する `IRequestExecutor<TRequest, TResponse>` を注入しています。内側の Command の保存が、呼び出し元のまだ保存していない変更まで保存してしまいます。 |

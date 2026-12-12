@@ -26,7 +26,7 @@ Content-Type: application/problem+json
   "type": "https://tools.ietf.org/html/rfc9110#section-15.5.5",
   "title": "NotFound",
   "status": 404,
-  "detail": "指定されたBookが見つかりません。",
+  "detail": "指定されたBookが見つかりません。（ID: 0193b2c4-7a1e-7c3d-9f2a-5b6c7d8e9f01）",
   "traceId": "00-..."
 }
 ```

@@ -101,11 +101,11 @@ Commonly used categories have dedicated derived classes.
 | `ConflictOccurredException` | `Conflict` |
 
 ```csharp
-var book = await books.FindAsync(id, cancellationToken)
-    ?? throw new EntityNotFoundException(nameof(Book));
+var book = await books.FindOrThrowAsync(id, cancellationToken);
 ```
 
-If you pass an entity name to `EntityNotFoundException`, the default message includes it.
+The repository's `FindOrThrowAsync` throws `EntityNotFoundException` with a message that contains the type name of the aggregate and the ID when the aggregate is not found.
+When you throw `EntityNotFoundException` yourself and pass an entity name, the default message includes that name.
 
 ### Converting an exception to a Result
 
