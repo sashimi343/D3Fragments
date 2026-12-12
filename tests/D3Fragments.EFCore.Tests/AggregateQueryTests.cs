@@ -72,6 +72,20 @@ public sealed class AggregateQueryTests : IDisposable
     }
 
     [Fact]
+    public async Task FindAsync_追跡中の集約でもクエリを発行して同じインスタンスに子エンティティを読み込む()
+    {
+        await using var dbContext = CreateContext();
+        var tracked = await dbContext.Teams.SingleAsync(x => x.Id == _team.Id, TestContext.Current.CancellationToken);
+        Assert.Empty(tracked.Members);
+
+        var found = await new TeamRepository(dbContext).FindAsync(_team.Id, TestContext.Current.CancellationToken);
+
+        // 子エンティティが読み込まれたことで、追跡中でもクエリが発行されたことを確かめる
+        Assert.Same(tracked, found);
+        Assert.Equal(2, tracked.Members.Count);
+    }
+
+    [Fact]
     public async Task FindAsync_追加済みで未保存の集約は見つからない()
     {
         await using var dbContext = CreateContext();

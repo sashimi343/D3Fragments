@@ -55,12 +55,26 @@ public sealed class RepositoryAggregateQueryAnalyzer : DiagnosticAnalyzer
             child.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)));
     }
 
-    // 派生クラス自身か、RepositoryBase までの中間の基底クラスがオーバーライドしていればよい
+    // 派生クラス自身か、RepositoryBase までの中間の基底クラスがオーバーライドしていればよい。
+    // new で隠した同名のプロパティのオーバーライドは FindAsync に使われないため、RepositoryBase のプロパティまでたどれるものだけを数える
     private static bool OverridesAggregateQuery(INamedTypeSymbol type, INamedTypeSymbol repositoryBase)
     {
+        var baseProperty = repositoryBase.GetMembers(AggregateQueryName).OfType<IPropertySymbol>().FirstOrDefault();
         for (var current = type; current is not null && !SymbolEqualityComparer.Default.Equals(current, repositoryBase); current = current.BaseType)
         {
-            if (current.GetMembers(AggregateQueryName).OfType<IPropertySymbol>().Any(p => p.IsOverride))
+            if (current.GetMembers(AggregateQueryName).OfType<IPropertySymbol>().Any(p => OverridesProperty(p, baseProperty)))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool OverridesProperty(IPropertySymbol property, IPropertySymbol? baseProperty)
+    {
+        for (var overridden = property.OverriddenProperty; overridden is not null; overridden = overridden.OverriddenProperty)
+        {
+            if (SymbolEqualityComparer.Default.Equals(overridden, baseProperty))
             {
                 return true;
             }

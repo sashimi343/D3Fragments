@@ -75,6 +75,23 @@ public sealed class RepositoryAggregateQueryAnalyzerTests
     }
 
     [Fact]
+    public async Task OverriddenHidingAggregateQuery_ReportsDiagnostic()
+    {
+        const string source = Types + """
+            public abstract class HidingBookshelfRepositoryBase(AppDbContext dbContext) : RepositoryBase<AppDbContext, Bookshelf>(dbContext)
+            {
+                protected new virtual IQueryable<Bookshelf> AggregateQuery => Set;
+            }
+            public sealed class {|DFR0015:BookshelfRepository|}(AppDbContext dbContext) : HidingBookshelfRepositoryBase(dbContext)
+            {
+                protected override IQueryable<Bookshelf> AggregateQuery => Set.Include(x => x.Books);
+            }
+            """;
+
+        await Verifier.VerifyAsync(source);
+    }
+
+    [Fact]
     public async Task OverriddenAggregateQuery_DoesNotReport()
     {
         const string source = Types + """
