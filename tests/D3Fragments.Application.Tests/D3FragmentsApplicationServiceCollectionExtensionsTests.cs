@@ -13,6 +13,17 @@ public class D3FragmentsApplicationServiceCollectionExtensionsTests
         public Task<string> HandleAsync(PingQuery request, CancellationToken cancellationToken) => Task.FromResult($"pong:{request.Message}");
     }
 
+    public sealed record PingCommand(List<string> Log) : ICommand;
+
+    public sealed class PingCommandHandler : IRequestHandler<PingCommand>
+    {
+        public Task HandleAsync(PingCommand request, CancellationToken cancellationToken)
+        {
+            request.Log.Add(nameof(PingCommandHandler));
+            return Task.CompletedTask;
+        }
+    }
+
     public sealed record PingEvent(DateTimeOffset OccurredAt, List<string> Log) : IDomainEvent;
 
     public sealed class PingBeforeCommitHandler : IBeforeCommitDomainEventHandler<PingEvent>
@@ -64,6 +75,19 @@ public class D3FragmentsApplicationServiceCollectionExtensionsTests
         var response = await executor.ExecuteAsync(new PingQuery("hello"), CancellationToken.None);
 
         Assert.Equal("pong:hello", response);
+    }
+
+    [Fact]
+    public async Task 応答の無いCommandのHandlerが登録され_Executorから実行できる()
+    {
+        using var provider = CreateServices().BuildServiceProvider(validateScopes: true);
+        using var scope = provider.CreateScope();
+        var log = new List<string>();
+
+        var executor = scope.ServiceProvider.GetRequiredService<IRequestExecutor<PingCommand, Unit>>();
+        await executor.ExecuteAsync(new PingCommand(log), CancellationToken.None);
+
+        Assert.Equal([nameof(PingCommandHandler)], log);
     }
 
     [Fact]

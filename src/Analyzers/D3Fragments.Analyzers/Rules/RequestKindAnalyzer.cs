@@ -20,7 +20,7 @@ public sealed class RequestKindAnalyzer : DiagnosticAnalyzer
         context.RegisterCompilationStartAction(start =>
         {
             var knownTypes = KnownTypes.Create(start.Compilation);
-            if (knownTypes.IRequest is null || knownTypes.ICommand is null || knownTypes.IQuery is null)
+            if (knownTypes.IRequest is null || knownTypes.IBaseCommand is null || knownTypes.IQuery is null)
             {
                 return;
             }
@@ -36,7 +36,7 @@ public sealed class RequestKindAnalyzer : DiagnosticAnalyzer
         if (type.TypeKind is not (TypeKind.Class or TypeKind.Struct)
             || type.IsAbstract
             || !type.Implements(knownTypes.IRequest)
-            || type.Implements(knownTypes.ICommand) != type.Implements(knownTypes.IQuery))
+            || type.Implements(knownTypes.IBaseCommand) != type.Implements(knownTypes.IQuery))
         {
             return;
         }

@@ -15,6 +15,7 @@
 ハンドラの中での変更は業務データと一緒に保存されます。
 ハンドラか保存のどちらかが失敗すると、まとめてロールバックされます。
 ハンドラがスローした例外は Command の呼び出し元に伝わります。
+Handler が終わった後の保存を呼び出し元のキャンセルで中断させないため、Pipeline から呼ばれる場合は `cancellationToken` に `CancellationToken.None` が渡ります（[変更の保存](02-pipeline-and-transactions.md#変更の保存) を参照）。
 
 ```csharp
 public sealed class SuspendMemberOnOverdueReturnHandler(IMemberRepository members)

@@ -6,9 +6,12 @@ file sealed class FakeUnitOfWork : IUnitOfWork
 
     public bool DiscardChangesCalled { get; private set; }
 
+    public CancellationToken SaveChangesToken { get; private set; }
+
     public Task<int> SaveChangesAsync(CancellationToken cancellationToken)
     {
         SaveChangesCalled = true;
+        SaveChangesToken = cancellationToken;
         return Task.FromResult(1);
     }
 
@@ -90,6 +93,26 @@ public class UnitOfWorkBehaviorTests
 
         Assert.True(unitOfWork.SaveChangesCalled);
     }
+
+    // Handlerの完了後に呼び出し元がキャンセルしても、保存を中断させない
+    [Fact]
+    public async Task Handlerには呼び出し元のキャンセルトークンを渡し_保存には渡さない()
+    {
+        var unitOfWork = new FakeUnitOfWork();
+        var behavior = new UnitOfWorkBehavior<NoopCommand, Result>(unitOfWork);
+        using var cts = new CancellationTokenSource();
+        var handlerToken = CancellationToken.None;
+
+        await behavior.HandleAsync(new NoopCommand(), ct =>
+        {
+            handlerToken = ct;
+            return Task.FromResult(Result.Success());
+        }, cts.Token);
+
+        Assert.Equal(cts.Token, handlerToken);
+        Assert.True(unitOfWork.SaveChangesCalled);
+        Assert.False(unitOfWork.SaveChangesToken.CanBeCanceled);
+    }
 }
 
 public class TransactionBehaviorTests
@@ -160,6 +183,62 @@ public class RequestExecutorTests
     }
 }
 
+internal sealed record NoResponseCommand : ICommand;
+
+public class BaseCommandTests
+{
+    // 独自のBehaviorはIBaseCommandで応答の有無にかかわらずCommandを判定するため、どのCommandも実装している必要がある
+    [Fact]
+    public void 応答の有無にかかわらずCommandはIBaseCommandを実装し_Queryは実装しない()
+    {
+        Assert.IsAssignableFrom<IBaseCommand>(new NoopCommand());
+        Assert.IsAssignableFrom<IBaseCommand>(new NoResponseCommand());
+        Assert.IsAssignableFrom<IBaseCommand>(new TransactionalCommand());
+        Assert.IsNotAssignableFrom<IBaseCommand>(new NoopQuery());
+    }
+}
+
+public class NoResponseRequestHandlerTests
+{
+    private sealed class RecordingHandler : IRequestHandler<NoResponseCommand>
+    {
+        public NoResponseCommand? Request { get; private set; }
+
+        public CancellationToken Token { get; private set; }
+
+        public Task HandleAsync(NoResponseCommand request, CancellationToken cancellationToken)
+        {
+            Request = request;
+            Token = cancellationToken;
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task Unitを返すHandlerとして呼び出すと_HandleAsyncにリクエストとキャンセルトークンを渡してUnitを返す()
+    {
+        var handler = new RecordingHandler();
+        IRequestHandler<NoResponseCommand, Unit> asUnitHandler = handler;
+        var request = new NoResponseCommand();
+        using var cts = new CancellationTokenSource();
+
+        var response = await asUnitHandler.HandleAsync(request, cts.Token);
+
+        Assert.Equal(Unit.Value, response);
+        Assert.Same(request, handler.Request);
+        Assert.Equal(cts.Token, handler.Token);
+    }
+}
+
+file sealed class FakeNoResponseExecutor(Func<Task> action) : IRequestExecutor<NoResponseCommand, Unit>
+{
+    public async Task<Unit> ExecuteAsync(NoResponseCommand request, CancellationToken cancellationToken)
+    {
+        await action();
+        return Unit.Value;
+    }
+}
+
 file sealed class FakeExecutor(Func<Task<int>> action) : IRequestExecutor<FakeQuery, int>
 {
     public Task<int> ExecuteAsync(FakeQuery request, CancellationToken cancellationToken) => action();
@@ -195,5 +274,40 @@ public class RequestExecutorExtensionsTests
         var executor = new FakeExecutor(() => throw new InvalidOperationException());
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => executor.TryExecuteAsync(new FakeQuery(), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task TryExecuteAsync_応答の無いCommandの成功時は成功結果を返す()
+    {
+        var executed = false;
+        var executor = new FakeNoResponseExecutor(() =>
+        {
+            executed = true;
+            return Task.CompletedTask;
+        });
+
+        Result result = await executor.TryExecuteAsync(new NoResponseCommand(), CancellationToken.None);
+
+        Assert.True(executed);
+        Assert.True(result.IsSuccess);
+    }
+
+    [Fact]
+    public async Task TryExecuteAsync_応答の無いCommandのDomainExceptionは失敗結果に変換する()
+    {
+        var error = Error.Conflict("ng", target: "Name");
+
+        var result = await new FakeNoResponseExecutor(() => throw new DomainException(error)).TryExecuteAsync(new NoResponseCommand(), CancellationToken.None);
+
+        Assert.True(result.IsFailure);
+        Assert.Same(error, Assert.Single(result.Errors));
+    }
+
+    [Fact]
+    public async Task TryExecuteAsync_応答の無いCommandのDomainException以外の例外はそのまま伝播する()
+    {
+        var executor = new FakeNoResponseExecutor(() => throw new InvalidOperationException());
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => executor.TryExecuteAsync(new NoResponseCommand(), CancellationToken.None));
     }
 }

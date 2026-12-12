@@ -50,4 +50,46 @@ public static class RequestExecutorExtensions
             return Result<TResponse>.Failure(exception.Errors);
         }
     }
+
+    /// <summary>
+    ///     <para xml:lang="en">Executes a command that returns no response, and converts a thrown <see cref="DomainException"/> into a failure result. Other exceptions are propagated unchanged.</para>
+    ///     <para xml:lang="ja">応答を返さないCommandを実行し、送出された<see cref="DomainException"/>を失敗結果に変換する。それ以外の例外はそのまま伝播する。</para>
+    /// </summary>
+    /// <typeparam name="TRequest">
+    ///     <para xml:lang="en">The command type.</para>
+    ///     <para xml:lang="ja">Commandの型。</para>
+    /// </typeparam>
+    /// <param name="executor">
+    ///     <para xml:lang="en">The executor.</para>
+    ///     <para xml:lang="ja">実行するExecutor。</para>
+    /// </param>
+    /// <param name="request">
+    ///     <para xml:lang="en">The command.</para>
+    ///     <para xml:lang="ja">Command。</para>
+    /// </param>
+    /// <param name="cancellationToken">
+    ///     <para xml:lang="en">The cancellation token.</para>
+    ///     <para xml:lang="ja">キャンセルトークン。</para>
+    /// </param>
+    /// <returns>
+    ///     <para xml:lang="en">A success result, or a failure result holding the errors of the <see cref="DomainException"/>.</para>
+    ///     <para xml:lang="ja">成功時は成功結果、<see cref="DomainException"/>が送出された場合はそのエラーを保持する失敗結果。</para>
+    /// </returns>
+    public static async Task<Result> TryExecuteAsync<TRequest>(
+        this IRequestExecutor<TRequest, Unit> executor,
+        TRequest request,
+        CancellationToken cancellationToken)
+        where TRequest : ICommand
+    {
+        ArgumentNullException.ThrowIfNull(executor);
+        try
+        {
+            await executor.ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
+            return Result.Success();
+        }
+        catch (DomainException exception)
+        {
+            return Result.Failure(exception.Errors);
+        }
+    }
 }

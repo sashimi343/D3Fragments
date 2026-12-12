@@ -2,12 +2,12 @@
 
 A use case is implemented as a pair of a request and a handler.
 
-- Command (`ICommand<TResponse>`): a request that changes state. When the handler completes successfully, the changes are saved.
+- Command (`ICommand<TResponse>`, or `ICommand` when there is no response): a request that changes state. When the handler completes successfully, the changes are saved.
 - Query (`IQuery<TResponse>`): a read-only request. Changes are not saved.
 
 ## Defining a request
 
-A request implements exactly one of `ICommand<TResponse>` and `IQuery<TResponse>`.
+A request implements exactly one of a command interface (`ICommand<TResponse>` or `ICommand`) and a query interface (`IQuery<TResponse>`).
 `TResponse` is the type of the value returned on success.
 
 ```csharp
@@ -22,6 +22,15 @@ public sealed class RegisterBookCommand : ICommand<Book>
 
 public sealed record GetBookQuery(UuidV7 BookId) : IQuery<BookDto>;
 ```
+
+A command that returns no value on success implements `ICommand`.
+
+```csharp
+public sealed record ReturnBookCommand(UuidV7 LoanId) : ICommand;
+```
+
+Do not use `ICommand<Result>` to represent the absence of a response, with a handler that always returns `Result.Success()`.
+With this style, the response type does not tell whether failures are returned as a `Result` or expressed as exceptions.
 
 Do not implement `IRequest<TResponse>` directly.
 D3Fragments decides whether to save changes based on whether the request type is an `IQuery`.
@@ -42,6 +51,21 @@ public sealed class DeleteBookCommandHandler(IBookRepository books)
             ?? throw new EntityNotFoundException(nameof(Book));
         books.Delete(book.IssueDeletionToken());
         return book;
+    }
+}
+```
+
+The handler of a command with no response implements `IRequestHandler<TRequest>` and returns `Task`.
+
+```csharp
+public sealed class ReturnBookCommandHandler(ILoanRepository loans)
+    : IRequestHandler<ReturnBookCommand>
+{
+    public async Task HandleAsync(ReturnBookCommand request, CancellationToken cancellationToken)
+    {
+        Loan loan = await loans.FindAsync(request.LoanId, cancellationToken)
+            ?? throw new EntityNotFoundException(nameof(Loan));
+        loan.Return();
     }
 }
 ```
@@ -70,6 +94,12 @@ public sealed class HoldsController(IRequestExecutor<ExpireHoldsCommand, int> ex
 }
 ```
 
+A command with no response is executed through `IRequestExecutor<TRequest, Unit>`, whose response type is `Unit`.
+
+```csharp
+await returnBook.ExecuteAsync(new ReturnBookCommand(loanId), cancellationToken);
+```
+
 In the presentation layer, such as controllers, inject `IRequestExecutor` instead of domain layer classes through the constructor ([DFR0011](../../analyzers/DFR0011.md)).
 
 ### Receiving failures as a Result
@@ -86,12 +116,21 @@ if (result.IsFailure)
 }
 ```
 
+For a command with no response, `TryExecuteAsync` returns a `Result`.
+
+```csharp
+Result result = await returnBook.TryExecuteAsync(new ReturnBookCommand(loanId), cancellationToken);
+```
+
 If you use the ASP.NET Core integration, you can also let the `DomainException` propagate and have it converted into an error response (see [Error responses](../06-aspnetcore/01-error-responses.md)).
 
 ## Related APIs
 
 - <xref:D3Fragments.Application.ICommand`1>
+- @D3Fragments.Application.ICommand
 - <xref:D3Fragments.Application.IQuery`1>
 - <xref:D3Fragments.Application.IRequestHandler`2>
+- <xref:D3Fragments.Application.IRequestHandler`1>
+- @D3Fragments.Application.Unit
 - <xref:D3Fragments.Application.IRequestExecutor`2>
 - @D3Fragments.Application.RequestExecutorExtensions

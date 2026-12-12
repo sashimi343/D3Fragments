@@ -63,7 +63,7 @@ It registers the following services.
 | `IBeforeCommitDomainEventHandler<TEvent>`, `IAfterCommitDomainEventHandler<TEvent>` | Implementations in `assemblies` (multiple handlers can be registered for the same event) | Scoped |
 | `TimeProvider` | `TimeProvider.System` | Singleton |
 
-If the request type of a handler implements neither `ICommand` nor `IQuery`, or implements both, the method throws `InvalidOperationException` (see [Commands and Queries](04-application/01-commands-and-queries.md)).
+If the request type of a handler implements neither a command interface (`IBaseCommand`) nor a query interface (`IQuery`), or implements both, the method throws `InvalidOperationException` (see [Commands and Queries](04-application/01-commands-and-queries.md)).
 
 ## AddD3FragmentsEFCore
 
