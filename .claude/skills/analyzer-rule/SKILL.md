@@ -49,4 +49,4 @@ description: >
 - 警告が出ないケース: 除外条件、`ArchitectureLayerAttribute` がないアセンブリ、対象の型を参照していないコンパイル
 - テストのコードは、テストのプロセスが読み込んでいるアセンブリを参照してコンパイルされる（`Helpers/TestReferences.cs`）。新しい外部パッケージの型を使う場合は、テストプロジェクトにそのパッケージの参照を追加する
 
-`DocumentationConsistencyTests` が、記述子とドキュメントの対応、タイトルの一致、`index.md` の一覧を検証する。`scripts/TestQualityCheck.cs` も、診断 ID ごとに警告が出るテストと出ないテストがあるかを検査する。
+`DocumentationConsistencyTests` が、記述子とドキュメントの対応、タイトルの一致、`index.md` の一覧を検証する。Obrussa の静的チェック（`obrussa check`）も、診断 ID ごとに警告が出るテストと出ないテストがあるかを検査する。

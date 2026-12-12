@@ -1,0 +1,8 @@
+{
+  "diagnosticIdPattern": "^DFR\\d{4}$",
+  "ignoreProjects": ["D3Fragments.Analyzers.Package"],
+  "projects": {
+    "D3Fragments.AspNetCore": { "testProjects": ["D3Fragments.AspNetCore.Tests.csproj", "../D3Fragments.Identity.EFCore.Tests/D3Fragments.Identity.EFCore.Tests.csproj"] },
+    "D3Fragments.Analyzers.CodeFixes": { "testDir": "D3Fragments.Analyzers.Tests", "branchCoverage": 70, "mutationScore": 60 }
+  }
+}

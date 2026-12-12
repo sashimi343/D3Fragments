@@ -131,12 +131,13 @@ jobs:
       # Without -f: src/ must be built for its own target framework
       - run: dotnet build D3Fragments.slnx -c Debug
 
+      # Thresholds and exceptions are in obrussa.json. Source generated code (Regex, OpenAPI) is excluded by the default class filters
       - name: Test with coverage
         if: env.MEASURE == 'true'
-        shell: bash
-        run: |
-          mkdir -p TestResults
-          dotnet dotnet-coverage collect "dotnet test D3Fragments.slnx -c Debug --no-build --framework $FRAMEWORK" -f cobertura -o TestResults/coverage.cobertura.xml | tee TestResults/test.log
+        uses: sashimi343/Obrussa/actions/coverage@v1
+        with:
+          test-command: dotnet test D3Fragments.slnx -c Debug --no-build --framework ${{ matrix.framework }}
+          assembly-filters: +D3Fragments*;-*.Tests
 
       - name: Test
         if: env.MEASURE != 'true'
@@ -145,39 +146,9 @@ jobs:
           mkdir -p TestResults
           dotnet test D3Fragments.slnx -c Debug --no-build --framework "$FRAMEWORK" | tee TestResults/test.log
 
-      # Source generated code (Regex, OpenAPI) is excluded by the class filters
-      - name: Coverage report
-        if: env.MEASURE == 'true'
-        run: >-
-          dotnet reportgenerator -reports:TestResults/coverage.cobertura.xml -targetdir:TestResults/coverage
-          -reporttypes:"TextSummary;JsonSummary;MarkdownSummaryGithub;Html"
-          -assemblyfilters:"+D3Fragments*;-*.Tests" -classfilters:"-System.*;-Microsoft.*"
-
-      - name: Check branch coverage
-        if: env.MEASURE == 'true'
-        shell: pwsh
-        run: |
-          # D3Fragments.Analyzers.CodeFixes has unreachable code (defensive branches)
-          $thresholds = @{ 'D3Fragments.Analyzers.CodeFixes' = 70 }
-          $assemblies = (Get-Content TestResults/coverage/Summary.json -Raw | ConvertFrom-Json).coverage.assemblies
-          # Every project under src (except the analyzer packaging project, which has no code) must be measured
-          $missing = Get-ChildItem src -Recurse -Filter *.csproj | ForEach-Object BaseName |
-            Where-Object { $_ -ne 'D3Fragments.Analyzers.Package' -and $_ -notin $assemblies.name }
-          $failed = [bool]$missing
-          $lines = @($missing | ForEach-Object { "${_}: not measured (FAILED)" }) + @(foreach ($assembly in $assemblies) {
-            $coverage = $assembly.branchcoverage ?? 100
-            $threshold = $thresholds[$assembly.name] ?? 80
-            $failed = $failed -or $coverage -lt $threshold
-            '{0}: {1}% (threshold {2}%: {3})' -f $assembly.name, $coverage, $threshold, ($coverage -lt $threshold ? 'FAILED' : 'passed')
-          })
-          $lines | Tee-Object TestResults/coverage-check.txt
-          Get-Content TestResults/coverage/SummaryGithub.md | Add-Content $env:GITHUB_STEP_SUMMARY
-          if ($failed) { exit 1 }
-
       - name: Static checks
         if: ${{ !cancelled() && env.MEASURE == 'true' }}
-        shell: bash
-        run: dotnet run scripts/TestQualityCheck.cs | tee TestResults/test-quality-check.txt
+        uses: sashimi343/Obrussa/actions/static-check@v1
 
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
@@ -187,25 +158,21 @@ jobs:
           path: |
             TestResults/test.log
             TestResults/coverage-check.txt
-            TestResults/test-quality-check.txt
+            TestResults/static-check.txt
             TestResults/coverage/
 
-  # Mutation testing for each changed package
+  # Mutation testing for each changed package (Obrussa runs Stryker in the test directory given by obrussa.json)
   mutation:
     needs: [changes, test-quality]
     if: needs.changes.outputs.mutation != '[]'
-    name: mutation (${{ matrix.package.name }})
+    name: mutation (${{ matrix.project }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        package: ${{ fromJSON(needs.changes.outputs.mutation) }}
+        project: ${{ fromJSON(needs.changes.outputs.mutation) }}
     env:
-      PACKAGE: ${{ matrix.package.name }}
-      TEST_DIR: tests/${{ matrix.package.testDir }}
-      TEST_PROJECTS: ${{ join(matrix.package.testProjects, ' ') }}
-      THRESHOLD: ${{ matrix.package.threshold }}
       # Build the tests for net10.0 only (tests/Directory.Build.props). Stryker cannot analyze test projects with
       # several target frameworks, and its target-framework option also forces it on the netstandard2.0 analyzers
       TestTargetFramework: net10.0
@@ -220,35 +187,19 @@ jobs:
 
       - run: dotnet tool restore
 
-      - name: Run Stryker
-        shell: pwsh
-        run: |
-          $testProjects = $env:TEST_PROJECTS -split ' ' | Where-Object { $_ } | ForEach-Object { '--test-project', $_ }
-          Set-Location $env:TEST_DIR
-          # Build the test projects first: on a fresh checkout, Stryker's analysis of several test projects
-          # intermittently fails (the failed one is left out of the run, and its tests do not count)
-          foreach ($project in @('.') + @($env:TEST_PROJECTS -split ' ' | Where-Object { $_ })) {
-            dotnet build $project
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          }
-          dotnet dotnet-stryker -f ../../stryker-config.json --project "$env:PACKAGE.csproj" @testProjects
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      # The score excludes equivalent (ConfigureAwait) and static mutants; the survivors are listed for review
+      - uses: sashimi343/Obrussa/actions/mutation@v1
+        with:
+          project: ${{ matrix.project }}
 
-      # Score without equivalent (ConfigureAwait) and static mutants; the survivors are listed for review
-      - name: Check mutation score
-        shell: bash
-        run: |
-          # Capture the failure (bash runs with -e -o pipefail) so that the summary is written before exiting
-          status=0
-          dotnet run scripts/StrykerSummary.cs -- "$TEST_DIR/StrykerOutput" --threshold "$THRESHOLD" | tee "$TEST_DIR/StrykerOutput/summary.txt" || status=$?
-          { echo "### Mutation: $PACKAGE"; echo '```'; cat "$TEST_DIR/StrykerOutput/summary.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          exit "$status"
-
+      # Not the report-dir output of the action: it is not set when Stryker fails, and the logs are needed then.
+      # Each job runs Stryker in one test directory only
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: mutation-${{ matrix.package.name }}
-          path: ${{ env.TEST_DIR }}/StrykerOutput/
+          name: mutation-${{ matrix.project }}
+          if-no-files-found: ignore
+          path: tests/*/StrykerOutput/
 
   # The only required status check of the main branch ruleset
   check-success:

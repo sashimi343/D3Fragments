@@ -51,10 +51,10 @@ dotnet tool restore                                  # docfx, Stryker などの�
 dotnet pack D3Fragments.slnx -c Release -o artifacts # パッケージ作成
 ./scripts/BuildDocs.ps1                              # ドキュメントサイトを _site/<lang> に生成（先に Release ビルド）
 dotnet docfx serve _site                             # http://localhost:8080
-dotnet run scripts/TestQualityCheck.cs               # テスト品質の静的チェック
+dotnet tool exec Sashimi343.Obrussa@1.* -- check     # テスト品質の静的チェック（Obrussa）
 ```
 
-- テスト品質（カバレッジ・ミューテーション）の計測は `dotnet-test-quality` スキルと `dev-docs/for_library_maintainer.md` を参照
+- テスト品質の計測には [Obrussa](https://github.com/sashimi343/Obrussa) を使う。閾値と例外は `obrussa.json`。手順は `obrussa` プラグインのスキルと `dev-docs/for_library_maintainer.md` を参照
 - 未公開の変更をデモアプリで確かめる手順と、リリースの手順は `dev-docs/for_library_maintainer.md` を参照
 - `D3Fragments.Testing.EFCore.Tests` は Testcontainers を使うため Docker が必要
 
