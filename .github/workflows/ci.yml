@@ -189,17 +189,17 @@ jobs:
 
       # The score excludes equivalent (ConfigureAwait) and static mutants; the survivors are listed for review
       - uses: sashimi343/Obrussa/actions/mutation@v1
+        id: mutation
         with:
           project: ${{ matrix.project }}
 
-      # Not the report-dir output of the action: it is not set when Stryker fails, and the logs are needed then.
-      # Each job runs Stryker in one test directory only
-      - if: ${{ !cancelled() }}
+      # report-dir is set before Stryker runs (also when it fails), but not when the action fails earlier (e.g. installing the tool)
+      - if: ${{ !cancelled() && steps.mutation.outputs.report-dir != '' }}
         uses: actions/upload-artifact@v7
         with:
           name: mutation-${{ matrix.project }}
           if-no-files-found: ignore
-          path: tests/*/StrykerOutput/
+          path: ${{ steps.mutation.outputs.report-dir }}
 
   # The only required status check of the main branch ruleset
   check-success:
