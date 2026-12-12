@@ -12,10 +12,17 @@
         "source": "github",
         "repo": "nanaism/yomiyasu"
       }
+    },
+    "obrussa": {
+      "source": {
+        "source": "github",
+        "repo": "sashimi343/Obrussa"
+      }
     }
   },
   "enabledPlugins": {
     "ponytail@ponytail": true,
-    "yomiyasu@yomiyasu": true
+    "yomiyasu@yomiyasu": true,
+    "obrussa@obrussa": true
   }
 }

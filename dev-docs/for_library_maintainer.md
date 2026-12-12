@@ -94,16 +94,25 @@ dotnet docfx serve _site   # http://localhost:8080
 
 ## テスト品質の確認
 
-Pull Request の CI（`ci.yml`）で検査し、基準を満たさなければ失敗する。ローカルでは以下の手順で同じ計測ができる。ツールは `dotnet tool restore` で入る。
+テスト品質の計測には [Obrussa](https://github.com/sashimi343/Obrussa) を使う。Pull Request の CI（`ci.yml`）で検査し、基準を満たさなければ失敗する。
+ローカルでも以下の手順で同じ計測ができる。coverage・reportgenerator・Stryker は `dotnet tool restore` で入る。
 
 | 指標 | 基準（パッケージごと） | `D3Fragments.Analyzers.CodeFixes` |
 |---|---|---|
-| 分岐カバレッジ | 80% 以上 | 70% 以上 |
-| ミューテーションスコア（`StrykerSummary.cs` の集計） | 70% 以上 | 60% 以上 |
-| 静的チェック（`TestQualityCheck.cs`） | 指摘 0 件 | 同じ |
+| 分岐カバレッジ（`obrussa coverage`） | 80% 以上 | 70% 以上 |
+| ミューテーションスコア（`obrussa mutation`） | 70% 以上 | 60% 以上 |
+| 静的チェック（`obrussa check`） | 指摘 0 件 | 同じ |
 
-- `D3Fragments.Analyzers.CodeFixes` は到達しないコード（防御的な分岐）があるため基準を下げている
-- 閾値は、分岐カバレッジが `ci.yml`、ミューテーションスコアが `scripts/CiPlan.ps1` にある
+- 閾値と例外はルートの `obrussa.json` にある。`D3Fragments.Analyzers.CodeFixes` は到達しないコード（防御的な分岐）があるため基準を下げている
+- AI エージェントでの計測・改善には、`obrussa` プラグインのスキルを使う（`.claude/settings.json` で有効にしている）
+
+### Obrussa のバージョン
+
+- CI は Obrussa の action をメジャータグ `@v1` で参照する。Obrussa の minor / patch のリリースは、D3Fragments を変更しなくても自動で反映される
+- Obrussa ではチェックの追加が minor 扱いのため、Obrussa のリリースを境に、D3Fragments 側の変更と関係なく CI が失敗することがある。
+  CI が急に失敗したら、まず [Obrussa のリリース](https://github.com/sashimi343/Obrussa/releases) を確認する
+- ローカルでは `dotnet tool exec Sashimi343.Obrussa@1.* -- <コマンド>` で、CI と同じメジャーバージョンを使う（ツールマニフェストには入れない）
+- Obrussa のメジャーバージョンが上がったら、`ci.yml` のタグと、このドキュメント・`AGENTS.md`・スキルの `@1.*` をそろえて更新する
 
 ### CI での実行
 
@@ -131,24 +140,29 @@ Pull Request の CI（`ci.yml`）で検査し、基準を満たさなければ�
 ```bash
 dotnet build D3Fragments.slnx -c Debug
 dotnet dotnet-coverage collect "dotnet test D3Fragments.slnx -c Debug --no-build --framework net10.0" -f cobertura -o TestResults/coverage.cobertura.xml
-dotnet reportgenerator -reports:TestResults/coverage.cobertura.xml -targetdir:TestResults/coverage -reporttypes:"TextSummary;Html" -assemblyfilters:"+D3Fragments*;-*.Tests" -classfilters:"-System.*;-Microsoft.*"
+dotnet reportgenerator -reports:TestResults/coverage.cobertura.xml -targetdir:TestResults/coverage -reporttypes:"TextSummary;JsonSummary;Html" -assemblyfilters:"+D3Fragments*;-*.Tests" -classfilters:"-System.*;-Microsoft.*"
 ```
 
 - テストランナーが MTP のため、`coverlet.collector`（`--collect`）は使えない
 - CI と同じく `net10.0` だけで計測する。`net11.0` のテストは `dotnet test D3Fragments.slnx --framework net11.0` で実行する
 - `-classfilters` でソースジェネレータの生成コード（Regex、OpenAPI）を除外する
 
+```bash
+dotnet tool exec Sashimi343.Obrussa@1.* -- coverage TestResults/coverage/Summary.json
+```
+
 ### 静的チェック
 
 ```bash
-dotnet run scripts/TestQualityCheck.cs
+dotnet tool exec Sashimi343.Obrussa@1.* -- check
 ```
 
 アサーションのないテスト、Skip、Sleep、テストのない public 型・診断 ID などを検出する。指摘があれば終了コード 1。
+誤検知は抑制コメントか `obrussa.json` の `disabledChecks` で除外できる（Obrussa の README を参照）。
 
 ### ミューテーションテスト
 
-設定はルートの `stryker-config.json`。対象の src プロジェクトをテストするテストプロジェクトのディレクトリで、パッケージごとに実行する。
+設定はルートの `stryker-config.json`。対象の src プロジェクトをテストするテストプロジェクトのディレクトリ（`tests/<パッケージ名>.Tests`。違う場合は `obrussa.json` の `testDir`）で、パッケージごとに実行する。
 テストプロジェクトは複数の TFM を対象にしており、そのままでは Stryker が解析できないため、`TestTargetFramework` で1つに絞る
 （Stryker の `--target-framework` は netstandard2.0 のアナライザーまでその TFM でコンパイルしようとして失敗するため使わない）。
 
@@ -157,22 +171,22 @@ export TestTargetFramework=net10.0
 cd tests/D3Fragments.EFCore.Tests
 dotnet dotnet-stryker -f ../../stryker-config.json --project D3Fragments.EFCore.csproj
 cd ../..
-dotnet run scripts/StrykerSummary.cs -- tests/D3Fragments.EFCore.Tests/StrykerOutput --threshold 70
+dotnet tool exec Sashimi343.Obrussa@1.* -- mutation tests/D3Fragments.EFCore.Tests/StrykerOutput
 ```
 
 - Windows では Stryker が Visual Studio の MSBuild でプロジェクトを解析するため、.NET 11 SDK に対応した Visual Studio（MSBuild 18.11 以上）が必要
 - Stryker は bin を書き換えるため、実行後に通常のテストを行う前にビルドし直す
 - 複数のテストプロジェクトを指定するとき、未ビルドの状態だと Stryker の解析が時々失敗し、そのテストプロジェクトが黙って除外される。
   先に各テストプロジェクトを `dotnet build` しておく（CI も同じ）
-- レポートは各テストプロジェクトの `StrykerOutput/`（コミットしない）。`StrykerSummary.cs` はその中の最新のレポートを集計する
-- `StrykerSummary.cs` は `ConfigureAwait(false → true)` の等価ミュータントを除いたスコアを出す。
+- レポートは各テストプロジェクトの `StrykerOutput/`（コミットしない）。`obrussa mutation` はその中のレポートを集計する
+- `obrussa mutation` は `ConfigureAwait(false → true)` の等価ミュータントと static 初期化子の中の変異を除いたスコアを出す。
   Stryker の `ignore-methods` は待機している呼び出しの中の変異（`SaveChangesAsync` の削除など）まで除外するため使わない
 - 次の変異は Stryker が有効化できず、誤って「生存」になる。手で変異を入れてテストが失敗するか確かめる
   - static 初期化子の中（集計結果に `(static)` と表示され、スコアの計算から除く）や、static 初期化から呼ばれる処理（`TypeSafeEnum` の登録など。スコアに含まれる）
   - EF Core のモデル構築（規約、`OnModelCreating`、`ConfigureConventions`）。モデルがプロセス内でキャッシュされるため
   - アナライザーの `RegisterCompilationStartAction` の中（規則の登録を行うかどうかの早期リターンなど）
 - `D3Fragments.AspNetCore` の Identity 用の拡張メソッド（`D3Fragments.AspNetCore.Identity`）のテストは、記録用の認証サービスで標準の `SignInManager` と比べるため `D3Fragments.Identity.EFCore.Tests` にある。
-  `D3Fragments.AspNetCore` は両方のテストプロジェクトを指定して実行する
+  `D3Fragments.AspNetCore` は両方のテストプロジェクトを指定して実行する（CI では `obrussa.json` の `testProjects`）
 
   ```bash
   cd tests/D3Fragments.AspNetCore.Tests
@@ -180,3 +194,7 @@ dotnet run scripts/StrykerSummary.cs -- tests/D3Fragments.EFCore.Tests/StrykerOu
   ```
 
 - Testcontainers を使う `D3Fragments.Testing.EFCore.Tests` は Docker が必要
+
+### フレーキーなテストの検出
+
+Release ビルド後に `dotnet test D3Fragments.slnx -c Release --no-build` を 10 回実行し、1 回でも結果が変わったテストを報告する。
