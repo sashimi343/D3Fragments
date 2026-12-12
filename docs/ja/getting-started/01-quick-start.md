@@ -137,14 +137,14 @@ public sealed class GetBookQueryHandler(IBookRepository books)
 {
     public async Task<BookDto> HandleAsync(GetBookQuery request, CancellationToken cancellationToken)
     {
-        var book = await books.FindAsync(request.BookId, cancellationToken)
-            ?? throw new EntityNotFoundException(nameof(Book));
+        var book = await books.FindOrThrowAsync(request.BookId, cancellationToken);
         return new BookDto(book.Id, book.Title.Value, book.Author);
     }
 }
 ```
 
 失敗は例外で表します。
+`FindOrThrowAsync` は、集約が見つからない場合に `EntityNotFoundException` をスローします。
 `EntityNotFoundException` などの `DomainException` はプレゼンテーション層でエラー応答に変換されます。
 
 ## 3. インフラストラクチャ層を作る

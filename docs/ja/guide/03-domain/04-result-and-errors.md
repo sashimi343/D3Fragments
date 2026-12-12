@@ -101,11 +101,11 @@ throw new DomainException(ErrorType.InvalidState, "在架でない資料は除�
 | `ConflictOccurredException` | `Conflict` |
 
 ```csharp
-var book = await books.FindAsync(id, cancellationToken)
-    ?? throw new EntityNotFoundException(nameof(Book));
+var book = await books.FindOrThrowAsync(id, cancellationToken);
 ```
 
-`EntityNotFoundException` にエンティティ名を渡すと、それを含んだ既定のメッセージになります。
+リポジトリの `FindOrThrowAsync` は、集約が見つからない場合に、集約の型名と ID を含むメッセージの `EntityNotFoundException` をスローします。
+`EntityNotFoundException` を自分でスローするときは、エンティティ名を渡すと、その名前を含む既定のメッセージになります。
 
 ### 例外から Result に変換する
 

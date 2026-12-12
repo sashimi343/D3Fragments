@@ -13,13 +13,10 @@ using Microsoft.EntityFrameworkCore;
 public sealed class BookRepository(LibraryDbContext dbContext)
     : RepositoryBase<LibraryDbContext, Book>(dbContext), IBookRepository
 {
-    private IQueryable<Book> BooksWithReservations => Set.Include(b => b.Reservations.OrderBy(r => r.Id));
-
-    public override Task<Book?> FindAsync(UuidV7 id, CancellationToken cancellationToken) =>
-        BooksWithReservations.SingleOrDefaultAsync(b => b.Id == id, cancellationToken);
+    protected override IQueryable<Book> AggregateQuery => Set.Include(b => b.Reservations.OrderBy(r => r.Id));
 
     public Task<List<Book>> FindExpiredHoldsAsync(DateOnly today, CancellationToken cancellationToken = default) =>
-        BooksWithReservations
+        AggregateQuery
             .Where(b => b.Status == BookStatus.OnHold && b.Reservations.Any(r => r.HoldUntil < today))
             .ToListAsync(cancellationToken);
 }
@@ -30,7 +27,19 @@ public sealed class BookRepository(LibraryDbContext dbContext)
 
 各メソッドは `DbContext` の追跡状態を変えるだけで、保存は行いません。
 保存は Unit of Work が行います。
-例外は次に説明する `ExecuteImmediateAsync` だけで、未保存の変更を保存しますが、Commit はしません（リポジトリは変更を確定しません）。
+例外は後述の `ExecuteImmediateAsync` だけで、未保存の変更を保存しますが、Commit はしません（リポジトリは変更を確定しません）。
+
+### 集約の読み込み方を定義する
+
+`AggregateQuery` プロパティは子エンティティを含めて集約全体を読み込むクエリです。
+既定値は `Set` で、集約ルートだけを読み込みます。
+集約に子エンティティがある場合は、`AggregateQuery` をオーバーライドし、`Include` で子エンティティを読み込んでください（[DFR0015](../../analyzers/DFR0015.md)）。
+
+`FindAsync` と `FindOrThrowAsync` は `AggregateQuery` で集約を取得します。
+独自の取得メソッドでも `AggregateQuery` を使ってください。そうすれば、集約に子エンティティを追加したときに `AggregateQuery` だけを直せば済みます。
+
+`FindAsync` は、集約がすでに追跡されていても、毎回データベースに問い合わせます。
+そのため、`Add` で追加してまだ保存していない集約は見つかりません。
 
 ### 即時の操作を実行する
 
@@ -56,7 +65,7 @@ public Task<int> DeleteExpiredAsync(DateOnly today, CancellationToken cancellati
 
 ### 実装するときの注意
 
-- 子エンティティを読み込む：基底クラスの `FindAsync` は子エンティティを読み込みません。集約に子エンティティがある場合は、`FindAsync` をオーバーライドして `Include` で読み込んでください（[DFR0015](../../analyzers/DFR0015.md)）。
+- 子エンティティを読み込む：既定の `AggregateQuery` は子エンティティを読み込みません。集約に子エンティティがある場合は、`AggregateQuery` をオーバーライドして `Include` で読み込んでください（[DFR0015](../../analyzers/DFR0015.md)）。
 - 変更追跡を無効にしない：`AsNoTracking()` で取得した集約は変更が追跡されないため、変更してもエラーにならずに失われます（[DFR0014](../../analyzers/DFR0014.md)）。
 - `Update`・`Attach` を呼ばない：ID が採番済みのエンティティが既存の行として扱われ、子エンティティが正しく保存されないことがあります（[DFR0013](../../analyzers/DFR0013.md)）。
 - 即時の操作は `ExecuteImmediateAsync` の中で実行する：そうしないと未保存の変更より先に実行され、トランザクションの外ではその場で確定します（[DFR0020](../../analyzers/DFR0020.md)）。
@@ -68,7 +77,7 @@ public Task<int> DeleteExpiredAsync(DateOnly today, CancellationToken cancellati
 ```csharp
 public Task<Pager<Book>> ListAsync(int pageNo, int pageSize, BookStatus? bookStatus = null, CancellationToken cancellationToken = default)
 {
-    var query = BooksWithReservations;
+    var query = AggregateQuery;
     if (bookStatus.HasValue)
     {
         query = query.Where(b => b.Status == bookStatus.Value);

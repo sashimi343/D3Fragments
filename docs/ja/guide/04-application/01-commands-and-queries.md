@@ -47,8 +47,7 @@ public sealed class DeleteBookCommandHandler(IBookRepository books)
 {
     public async Task<Book> HandleAsync(DeleteBookCommand request, CancellationToken cancellationToken)
     {
-        Book book = await books.FindAsync(request.BookId, cancellationToken)
-            ?? throw new EntityNotFoundException(nameof(Book));
+        Book book = await books.FindOrThrowAsync(request.BookId, cancellationToken);
         books.Delete(book.IssueDeletionToken());
         return book;
     }
@@ -63,8 +62,7 @@ public sealed class ReturnBookCommandHandler(ILoanRepository loans)
 {
     public async Task HandleAsync(ReturnBookCommand request, CancellationToken cancellationToken)
     {
-        Loan loan = await loans.FindAsync(request.LoanId, cancellationToken)
-            ?? throw new EntityNotFoundException(nameof(Loan));
+        Loan loan = await loans.FindOrThrowAsync(request.LoanId, cancellationToken);
         loan.Return();
     }
 }

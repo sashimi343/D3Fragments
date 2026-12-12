@@ -13,13 +13,10 @@ using Microsoft.EntityFrameworkCore;
 public sealed class BookRepository(LibraryDbContext dbContext)
     : RepositoryBase<LibraryDbContext, Book>(dbContext), IBookRepository
 {
-    private IQueryable<Book> BooksWithReservations => Set.Include(b => b.Reservations.OrderBy(r => r.Id));
-
-    public override Task<Book?> FindAsync(UuidV7 id, CancellationToken cancellationToken) =>
-        BooksWithReservations.SingleOrDefaultAsync(b => b.Id == id, cancellationToken);
+    protected override IQueryable<Book> AggregateQuery => Set.Include(b => b.Reservations.OrderBy(r => r.Id));
 
     public Task<List<Book>> FindExpiredHoldsAsync(DateOnly today, CancellationToken cancellationToken = default) =>
-        BooksWithReservations
+        AggregateQuery
             .Where(b => b.Status == BookStatus.OnHold && b.Reservations.Any(r => r.HoldUntil < today))
             .ToListAsync(cancellationToken);
 }
@@ -30,7 +27,19 @@ Derived classes can use the `DbContext` property and the `Set` property (the `Db
 
 Each method only changes the tracking state of the `DbContext`; it does not save anything.
 The Unit of Work does the saving.
-The only exception is `ExecuteImmediateAsync`, described next, which saves pending changes but does not commit them (repositories do not commit changes).
+The only exception is `ExecuteImmediateAsync`, described later, which saves pending changes but does not commit them (repositories do not commit changes).
+
+### Defining how the aggregate is loaded
+
+The `AggregateQuery` property is the query that loads the whole aggregate, including its child entities.
+Its default is `Set`, which loads only the aggregate root.
+If the aggregate has child entities, override `AggregateQuery` and load them with `Include` ([DFR0015](../../analyzers/DFR0015.md)).
+
+`FindAsync` and `FindOrThrowAsync` get the aggregate with `AggregateQuery`.
+Use `AggregateQuery` in custom query methods as well. Then, when you add a child entity to the aggregate, you only need to change `AggregateQuery`.
+
+`FindAsync` queries the database every time, even if the aggregate is already tracked.
+Therefore, an aggregate that has been added with `Add` but not yet saved is not found.
 
 ### Executing immediate operations
 
@@ -56,7 +65,7 @@ Note the following points.
 
 ### Things to note when implementing
 
-- Load child entities: the base class `FindAsync` does not load child entities. If the aggregate has child entities, override `FindAsync` and load them with `Include` ([DFR0015](../../analyzers/DFR0015.md)).
+- Load child entities: the default `AggregateQuery` does not load child entities. If the aggregate has child entities, override `AggregateQuery` and load them with `Include` ([DFR0015](../../analyzers/DFR0015.md)).
 - Do not disable change tracking: changes to an aggregate retrieved with `AsNoTracking()` are not tracked, so they are lost without any error ([DFR0014](../../analyzers/DFR0014.md)).
 - Do not call `Update` or `Attach`: entities whose ID is already assigned are treated as existing rows, and child entities may not be saved correctly ([DFR0013](../../analyzers/DFR0013.md)).
 - Execute immediate operations inside `ExecuteImmediateAsync`: otherwise they run before the pending changes are saved, and outside a transaction they are committed at once ([DFR0020](../../analyzers/DFR0020.md)).
@@ -68,7 +77,7 @@ Note the following points.
 ```csharp
 public Task<Pager<Book>> ListAsync(int pageNo, int pageSize, BookStatus? bookStatus = null, CancellationToken cancellationToken = default)
 {
-    var query = BooksWithReservations;
+    var query = AggregateQuery;
     if (bookStatus.HasValue)
     {
         query = query.Where(b => b.Status == bookStatus.Value);

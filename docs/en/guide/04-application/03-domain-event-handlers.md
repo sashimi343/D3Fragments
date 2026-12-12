@@ -28,8 +28,7 @@ public sealed class SuspendMemberOnOverdueReturnHandler(IMemberRepository member
             return;
         }
 
-        Member member = await members.FindAsync(domainEvent.MemberId, cancellationToken)
-            ?? throw new EntityNotFoundException(nameof(Member));
+        Member member = await members.FindOrThrowAsync(domainEvent.MemberId, cancellationToken);
         int overdueDays = domainEvent.ReturnedOn.DayNumber - domainEvent.DueDate.DayNumber;
         member.SuspendLoan(domainEvent.ReturnedOn, overdueDays);
     }
