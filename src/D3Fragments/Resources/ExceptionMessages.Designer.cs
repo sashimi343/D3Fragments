@@ -122,7 +122,16 @@ namespace D3Fragments.Resources {
                 return ResourceManager.GetString("EntityNotFoundException_EntityNameAndOptionalMessage", resourceCulture);
             }
         }
-        
+
+        /// <summary>
+        ///   (ID: {0}) に類似しているローカライズされた文字列を検索します。
+        /// </summary>
+        internal static string EntityNotFoundException_Id {
+            get {
+                return ResourceManager.GetString("EntityNotFoundException_Id", resourceCulture);
+            }
+        }
+
         /// <summary>
         ///   Cannot access the value of a failed Result. Error: {0} に類似しているローカライズされた文字列を検索します。
         /// </summary>

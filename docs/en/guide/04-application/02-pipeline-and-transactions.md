@@ -73,8 +73,7 @@ public sealed class ChangePlanCommandHandler(
         await paymentGateway.ChangePlanAsync(request.SubscriptionId, request.Plan, cancellationToken);
 
         // Complete the attempt in the same transaction as the main changes
-        PaymentAttempt attempt = await attempts.FindAsync(attemptId, cancellationToken)
-            ?? throw new EntityNotFoundException(nameof(PaymentAttempt));
+        PaymentAttempt attempt = await attempts.FindOrThrowAsync(attemptId, cancellationToken);
         attempt.Complete();
         // The main changes
         return Result.Success();

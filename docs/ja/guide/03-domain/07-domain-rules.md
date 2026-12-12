@@ -58,10 +58,8 @@ Handler で必要なデータを集めてルールを呼び、失敗なら `Thro
 public async Task<Loan> HandleAsync(LoanBookCommand request, CancellationToken cancellationToken)
 {
     DateOnly today = _timeProvider.GetLocalToday();
-    Member member = await _memberRepository.FindAsync(request.MemberId, cancellationToken)
-        ?? throw new EntityNotFoundException(nameof(Member));
-    Book book = await _bookRepository.FindAsync(request.BookId, cancellationToken)
-        ?? throw new EntityNotFoundException(nameof(Book));
+    Member member = await _memberRepository.FindOrThrowAsync(request.MemberId, cancellationToken);
+    Book book = await _bookRepository.FindOrThrowAsync(request.BookId, cancellationToken);
     List<Loan> activeLoans = await _loanRepository.FindActiveByMemberIdAsync(request.MemberId, cancellationToken);
 
     _rule.Check(new LoanEligibilityRuleContext

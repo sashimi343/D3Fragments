@@ -137,14 +137,14 @@ public sealed class GetBookQueryHandler(IBookRepository books)
 {
     public async Task<BookDto> HandleAsync(GetBookQuery request, CancellationToken cancellationToken)
     {
-        var book = await books.FindAsync(request.BookId, cancellationToken)
-            ?? throw new EntityNotFoundException(nameof(Book));
+        var book = await books.FindOrThrowAsync(request.BookId, cancellationToken);
         return new BookDto(book.Id, book.Title.Value, book.Author);
     }
 }
 ```
 
 Failures are expressed as exceptions.
+`FindOrThrowAsync` throws `EntityNotFoundException` when the aggregate is not found.
 A `DomainException` such as `EntityNotFoundException` is converted into an error response by the presentation layer.
 
 ## 3. Create the infrastructure layer

@@ -103,10 +103,10 @@
     <value>コンストラクタを private にする</value>
   </data>
   <data name="DFR0015_Title" xml:space="preserve">
-    <value>子エンティティを含む集約のリポジトリでは FindAsync をオーバーライドしてください</value>
+    <value>子エンティティを含む集約のリポジトリでは AggregateQuery をオーバーライドしてください</value>
   </data>
   <data name="DFR0015_MessageFormat" xml:space="preserve">
-    <value>集約 '{1}' は子エンティティ（'{2}'）を含みますが、リポジトリ '{0}' は FindAsync をオーバーライドしていません。FindAsync をオーバーライドし、Include で子エンティティを読み込んでください</value>
+    <value>集約 '{1}' は子エンティティ（'{2}'）を含みますが、リポジトリ '{0}' は AggregateQuery をオーバーライドしていません。AggregateQuery をオーバーライドし、Include で子エンティティを読み込んでください</value>
   </data>
   <data name="DFR0016_Title" xml:space="preserve">
     <value>リクエスト型は ICommand と IQuery のどちらか一方を実装してください</value>
