@@ -138,7 +138,7 @@ A class or interface in the presentation layer that does not fall under any of t
 
 #### Application_Request
 
-A class that directly or indirectly implements the `D3Fragments.Application.IRequest<TResponse>` interface or the `D3Fragments.Application.ICommand` interface.
+A class that directly or indirectly implements the `D3Fragments.Application.IRequest<TResponse>` interface or the `D3Fragments.Application.IBaseCommand` interface.
 
 #### Application_RequestHandler
 

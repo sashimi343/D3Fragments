@@ -15,6 +15,7 @@ Handlers are registered automatically from the assemblies passed to `AddD3Fragme
 Changes made in the handler are saved together with the business data.
 If either the handler or the save fails, everything is rolled back together.
 Exceptions thrown by the handler propagate to the caller of the Command.
+When called from the pipeline, the handler receives `CancellationToken.None` as `cancellationToken`, so that the caller's cancellation does not interrupt the save after the handler completes (see [Saving changes](02-pipeline-and-transactions.md#saving-changes)).
 
 ```csharp
 public sealed class SuspendMemberOnOverdueReturnHandler(IMemberRepository members)

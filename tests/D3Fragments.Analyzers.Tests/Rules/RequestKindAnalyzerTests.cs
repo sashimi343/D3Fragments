@@ -26,6 +26,7 @@ public sealed class RequestKindAnalyzerTests
     {
         const string source = Usings + """
             public sealed class {|DFR0016:AddShelf|} : ICommand<int>, IQuery<int> { }
+            public sealed class {|DFR0016:ArchiveShelf|} : ICommand, IQuery<Unit> { }
             public struct {|DFR0016:CountShelves|} : IRequest<int> { }
             """;
 
@@ -37,6 +38,7 @@ public sealed class RequestKindAnalyzerTests
     {
         const string source = Usings + """
             public sealed record AddShelf : ICommand<int>;
+            public sealed record ArchiveShelf : ICommand;
             public sealed record GetShelf : IQuery<int>;
             public sealed record MoveShelf : IRequest<int>, ITransactionalCommand;
             public abstract record ShelfRequest : IRequest<int>;

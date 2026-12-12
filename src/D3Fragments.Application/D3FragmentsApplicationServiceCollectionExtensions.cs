@@ -47,8 +47,8 @@ public static class D3FragmentsApplicationServiceCollectionExtensions
     ///     <para xml:lang="ja"><paramref name="assemblies"/>が空の場合にスローされる。</para>
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    ///     <para xml:lang="en">Thrown when the request type of a handler implements neither or both of <see cref="ICommand"/> and <see cref="IQuery"/>.</para>
-    ///     <para xml:lang="ja">ハンドラーのリクエスト型が<see cref="ICommand"/>と<see cref="IQuery"/>のどちらも実装していない、または両方を実装している場合にスローされる。</para>
+    ///     <para xml:lang="en">Thrown when the request type of a handler implements neither or both of <see cref="IBaseCommand"/> and <see cref="IQuery"/>.</para>
+    ///     <para xml:lang="ja">ハンドラーのリクエスト型が<see cref="IBaseCommand"/>と<see cref="IQuery"/>のどちらも実装していない、または両方を実装している場合にスローされる。</para>
     /// </exception>
     public static IServiceCollection AddD3FragmentsApplication(
         this IServiceCollection services,
@@ -106,7 +106,7 @@ public static class D3FragmentsApplicationServiceCollectionExtensions
     // UnitOfWorkBehaviorはIQuery以外を保存するため、どちらとも判別できないリクエストを登録時に拒否する
     private static void EnsureCommandOrQuery(Type requestType)
     {
-        if (typeof(ICommand).IsAssignableFrom(requestType) == typeof(IQuery).IsAssignableFrom(requestType))
+        if (typeof(IBaseCommand).IsAssignableFrom(requestType) == typeof(IQuery).IsAssignableFrom(requestType))
         {
             throw new InvalidOperationException(string.Format(
                 CultureInfo.CurrentCulture,

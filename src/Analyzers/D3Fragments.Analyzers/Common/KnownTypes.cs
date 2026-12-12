@@ -16,7 +16,7 @@ internal sealed class KnownTypes
         IDomainRule = compilation.GetTypeByMetadataName("D3Fragments.IDomainRule`1");
         TypeSafeEnum = compilation.GetTypeByMetadataName("D3Fragments.TypeSafeEnum`2");
         IRequest = compilation.GetTypeByMetadataName("D3Fragments.Application.IRequest`1");
-        ICommand = compilation.GetTypeByMetadataName("D3Fragments.Application.ICommand");
+        IBaseCommand = compilation.GetTypeByMetadataName("D3Fragments.Application.IBaseCommand");
         IQuery = compilation.GetTypeByMetadataName("D3Fragments.Application.IQuery");
         IRequestHandler = compilation.GetTypeByMetadataName("D3Fragments.Application.IRequestHandler`2");
         IRequestExecutor = compilation.GetTypeByMetadataName("D3Fragments.Application.IRequestExecutor`2");
@@ -51,7 +51,7 @@ internal sealed class KnownTypes
     public INamedTypeSymbol? IDomainRule { get; }
     public INamedTypeSymbol? TypeSafeEnum { get; }
     public INamedTypeSymbol? IRequest { get; }
-    public INamedTypeSymbol? ICommand { get; }
+    public INamedTypeSymbol? IBaseCommand { get; }
     public INamedTypeSymbol? IQuery { get; }
     public INamedTypeSymbol? IRequestHandler { get; }
     public INamedTypeSymbol? IRequestExecutor { get; }

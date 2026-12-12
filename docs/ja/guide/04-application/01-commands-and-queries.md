@@ -2,12 +2,12 @@
 
 ユースケースはリクエストと Handler の組で実装します。
 
-- Command（`ICommand<TResponse>`）：状態を変更するリクエスト。Handler が正常に終わると、変更が保存されます。
+- Command（`ICommand<TResponse>`、応答が無い場合は `ICommand`）：状態を変更するリクエスト。Handler が正常に終わると、変更が保存されます。
 - Query（`IQuery<TResponse>`）：読み取りだけのリクエスト。変更は保存されません。
 
 ## リクエストを定義する
 
-リクエストは `ICommand<TResponse>` か `IQuery<TResponse>` のどちらか一方を実装します。
+リクエストは Command（`ICommand<TResponse>` か `ICommand`）と Query（`IQuery<TResponse>`）のどちらか一方を実装します。
 `TResponse` は、成功したときに返す値の型です。
 
 ```csharp
@@ -22,6 +22,15 @@ public sealed class RegisterBookCommand : ICommand<Book>
 
 public sealed record GetBookQuery(UuidV7 BookId) : IQuery<BookDto>;
 ```
+
+成功したときに返す値が無い Command は、`ICommand` を実装します。
+
+```csharp
+public sealed record ReturnBookCommand(UuidV7 LoanId) : ICommand;
+```
+
+応答が無いことを表すために `ICommand<Result>` を使い、Handler で常に `Result.Success()` を返す書き方はしないでください。
+この書き方では失敗を `Result` で返すのか例外で表すのかを、応答の型から読み取れません。
 
 `IRequest<TResponse>` を直接実装しないでください。
 D3Fragments は、リクエスト型が `IQuery` かどうかで変更を保存するかを決めます。
@@ -42,6 +51,21 @@ public sealed class DeleteBookCommandHandler(IBookRepository books)
             ?? throw new EntityNotFoundException(nameof(Book));
         books.Delete(book.IssueDeletionToken());
         return book;
+    }
+}
+```
+
+応答の無い Command の Handler は `IRequestHandler<TRequest>` を実装し、`Task` を返します。
+
+```csharp
+public sealed class ReturnBookCommandHandler(ILoanRepository loans)
+    : IRequestHandler<ReturnBookCommand>
+{
+    public async Task HandleAsync(ReturnBookCommand request, CancellationToken cancellationToken)
+    {
+        Loan loan = await loans.FindAsync(request.LoanId, cancellationToken)
+            ?? throw new EntityNotFoundException(nameof(Loan));
+        loan.Return();
     }
 }
 ```
@@ -70,6 +94,12 @@ public sealed class HoldsController(IRequestExecutor<ExpireHoldsCommand, int> ex
 }
 ```
 
+応答の無い Command は応答の型を `Unit` にした `IRequestExecutor<TRequest, Unit>` で実行します。
+
+```csharp
+await returnBook.ExecuteAsync(new ReturnBookCommand(loanId), cancellationToken);
+```
+
 Controller などのプレゼンテーション層では、ドメイン層のクラスをコンストラクタで受け取らず、`IRequestExecutor` を受け取ります（[DFR0011](../../analyzers/DFR0011.md)）。
 
 ### 失敗を Result で受け取る
@@ -86,12 +116,21 @@ if (result.IsFailure)
 }
 ```
 
+応答の無い Command では、`TryExecuteAsync` は `Result` を返します。
+
+```csharp
+Result result = await returnBook.TryExecuteAsync(new ReturnBookCommand(loanId), cancellationToken);
+```
+
 ASP.NET Core 連携を使う場合は、`DomainException` をそのままスローしてエラー応答に変換させる方法もあります（[エラー応答](../06-aspnetcore/01-error-responses.md) を参照）。
 
 ## 関連する API
 
 - <xref:D3Fragments.Application.ICommand`1>
+- @D3Fragments.Application.ICommand
 - <xref:D3Fragments.Application.IQuery`1>
 - <xref:D3Fragments.Application.IRequestHandler`2>
+- <xref:D3Fragments.Application.IRequestHandler`1>
+- @D3Fragments.Application.Unit
 - <xref:D3Fragments.Application.IRequestExecutor`2>
 - @D3Fragments.Application.RequestExecutorExtensions

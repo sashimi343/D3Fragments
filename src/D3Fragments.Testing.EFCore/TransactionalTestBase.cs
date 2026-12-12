@@ -174,7 +174,7 @@ public abstract class TransactionalTestBase<TDbContext, TFixture> : IAsyncLifeti
         var cancellationToken = TestContext.Current.CancellationToken;
 
         var response = await handler.HandleAsync(request, cancellationToken).ConfigureAwait(false);
-        if (request is ICommand)
+        if (request is IBaseCommand)
         {
             await UnitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         }

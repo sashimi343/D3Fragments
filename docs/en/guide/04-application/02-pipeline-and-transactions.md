@@ -20,6 +20,11 @@ Therefore, for a Command that uses `TransactionBehavior`, the save performed by 
 `UnitOfWorkBehavior` calls `IUnitOfWork.SaveChangesAsync` once after the handler completes successfully.
 If the handler throws an exception or the operation is canceled, it discards the changes without saving and rethrows the exception as is.
 
+The caller's `CancellationToken` is passed to the handler, but not to the save.
+Once the handler completes successfully, the business result is determined, so the save is not interrupted even if the caller cancels afterward (for example, when the client disconnects).
+For example, if the handler updates an external API and only the save is then canceled, the external system and the database become inconsistent.
+Before-commit domain event handlers are called as part of the save, so they receive `CancellationToken.None`.
+
 This single save is enough for most Commands,
 because `SaveChangesAsync` on its own runs as a single transaction.
 
@@ -35,6 +40,7 @@ public sealed record ReserveSeatCommand(UuidV7 SeatId, UuidV7 MemberId)
 
 `TransactionBehavior` runs the rest of the pipeline inside `IUnitOfWork.ExecuteInTransactionAsync`.
 If no exception is thrown, it commits; if one is thrown, it rolls back.
+As with the save, the commit is not interrupted by the caller's cancellation.
 
 Commands that use a repository's `ExecuteImmediateAsync` (immediate operations such as `ExecuteUpdate`, `ExecuteDelete`, and `ExecuteSql*`) also need `ITransactionalCommand` ([Executing immediate operations](../05-efcore/02-repositories.md#executing-immediate-operations)).
 
@@ -119,11 +125,15 @@ In the example above, `Order` is 100, so the behavior runs outside the built-in 
 
 Calling `next` runs the next step of the pipeline (the next behavior or the handler).
 
+To branch on whether a request is a command, use `request is IBaseCommand`.
+Only commands with no response implement `ICommand`, so a command with a response (`ICommand<TResponse>`) does not match `request is ICommand`.
+
 ## Related APIs
 
 - <xref:D3Fragments.Application.IPipelineBehavior`2>
 - <xref:D3Fragments.Application.UnitOfWorkBehavior`2>
 - <xref:D3Fragments.Application.TransactionBehavior`2>
 - @D3Fragments.Application.ITransactionalCommand
+- @D3Fragments.Application.IBaseCommand
 - @D3Fragments.Application.IUnitOfWork
 - <xref:D3Fragments.Application.IIsolatedRequestExecutor`2>

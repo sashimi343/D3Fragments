@@ -63,7 +63,7 @@ services.AddD3FragmentsApplication(assemblies, configure: null);
 | `IBeforeCommitDomainEventHandler<TEvent>`、`IAfterCommitDomainEventHandler<TEvent>` | `assemblies` にある実装（同じイベントに複数登録できる） | Scoped |
 | `TimeProvider` | `TimeProvider.System` | Singleton |
 
-Handler のリクエスト型が `ICommand` と `IQuery` のどちらも実装していない場合、または両方を実装している場合は、`InvalidOperationException` をスローします（[Command と Query](04-application/01-commands-and-queries.md) を参照）。
+Handler のリクエスト型が Command（`IBaseCommand`）と Query（`IQuery`）のどちらも実装していない場合、または両方を実装している場合は、`InvalidOperationException` をスローします（[Command と Query](04-application/01-commands-and-queries.md) を参照）。
 
 ## AddD3FragmentsEFCore
 

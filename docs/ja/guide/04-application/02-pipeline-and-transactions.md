@@ -20,6 +20,11 @@ Pipeline Behavior は、変更の保存やトランザクションなど、す�
 `UnitOfWorkBehavior` は、Handler が正常に終わった後に `IUnitOfWork.SaveChangesAsync` を1回呼びます。
 Handler が例外をスローした場合や処理がキャンセルされた場合は、保存せずに変更を破棄し、例外をそのまま再スローします。
 
+呼び出し元の `CancellationToken` は Handler には渡しますが、保存には渡しません。
+Handler が正常に終わった時点で業務上の結果は確定しているため、その後で呼び出し元がキャンセルしても（クライアントが切断しても）保存は中断されません。
+たとえば Handler が外部 API を更新した後で保存だけが取り消されると、外部と DB の状態が食い違います。
+Commit 前のドメインイベントハンドラも保存の一部として呼ばれるため、`CancellationToken.None` を受け取ります。
+
 多くの Command はこの1回の保存で十分です。
 `SaveChangesAsync` は、それだけで1つのトランザクションとして実行されるためです。
 
@@ -35,6 +40,7 @@ public sealed record ReserveSeatCommand(UuidV7 SeatId, UuidV7 MemberId)
 
 `TransactionBehavior` は、Pipeline の残りの処理を `IUnitOfWork.ExecuteInTransactionAsync` の中で実行します。
 例外がスローされなければ Commit し、スローされれば Rollback します。
+保存と同じく、Commit も呼び出し元のキャンセルでは中断されません。
 
 リポジトリの `ExecuteImmediateAsync`（`ExecuteUpdate`・`ExecuteDelete`・`ExecuteSql*` などの即時の操作）を使う Command にも、`ITransactionalCommand` が必要です（[即時の操作を実行する](../05-efcore/02-repositories.md#即時の操作を実行する)）。
 
@@ -119,11 +125,15 @@ builder.Services.AddScoped(typeof(IPipelineBehavior<,>), typeof(LoggingBehavior<
 
 `next` を呼ぶと、Pipeline の次の処理（次の Behavior か Handler）が実行されます。
 
+リクエストが Command かどうかで処理を分ける場合は、`request is IBaseCommand` で判定します。
+`ICommand` は応答の無い Command だけが実装するため、応答のある Command（`ICommand<TResponse>`）は `request is ICommand` に一致しません。
+
 ## 関連する API
 
 - <xref:D3Fragments.Application.IPipelineBehavior`2>
 - <xref:D3Fragments.Application.UnitOfWorkBehavior`2>
 - <xref:D3Fragments.Application.TransactionBehavior`2>
 - @D3Fragments.Application.ITransactionalCommand
+- @D3Fragments.Application.IBaseCommand
 - @D3Fragments.Application.IUnitOfWork
 - <xref:D3Fragments.Application.IIsolatedRequestExecutor`2>

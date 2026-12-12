@@ -23,7 +23,7 @@ internal sealed class ModuleLayerResolver
             (ModuleLayerType.Presentation_Controller, ArchitectureLayerType.Presentation,
                 t => IsClass(t) && (t.InheritsFrom(knownTypes.PageBase) || t.InheritsFrom(knownTypes.PageModel) || t.InheritsFrom(knownTypes.ControllerBase) || t.Implements(knownTypes.IComponent))),
             (ModuleLayerType.Application_Request, ArchitectureLayerType.Application,
-                t => IsClass(t) && (t.Implements(knownTypes.IRequest) || t.Implements(knownTypes.ICommand))),
+                t => IsClass(t) && (t.Implements(knownTypes.IRequest) || t.Implements(knownTypes.IBaseCommand))),
             (ModuleLayerType.Application_RequestHandler, ArchitectureLayerType.Application,
                 t => IsClass(t) && t.Implements(knownTypes.IRequestHandler)),
             (ModuleLayerType.Application_RequestExecutor, ArchitectureLayerType.Application,

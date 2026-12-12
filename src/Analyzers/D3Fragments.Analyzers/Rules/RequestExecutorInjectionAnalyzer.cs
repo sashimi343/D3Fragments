@@ -22,7 +22,7 @@ public sealed class RequestExecutorInjectionAnalyzer : DiagnosticAnalyzer
         context.RegisterCompilationStartAction(start =>
         {
             var knownTypes = KnownTypes.Create(start.Compilation);
-            if (knownTypes.IRequestExecutor is null || knownTypes.ICommand is null)
+            if (knownTypes.IRequestExecutor is null || knownTypes.IBaseCommand is null)
             {
                 return;
             }
@@ -51,7 +51,7 @@ public sealed class RequestExecutorInjectionAnalyzer : DiagnosticAnalyzer
         var isQueryHandler = handledRequests.Any(r => r.Implements(knownTypes.IQuery));
 
         // Commit 後のハンドラは Commit が済んでいるため、同じスコープで Command を実行してよい
-        var isCommandSide = handledRequests.Any(r => r.Implements(knownTypes.ICommand)) || type.Implements(knownTypes.IBeforeCommitDomainEventHandler);
+        var isCommandSide = handledRequests.Any(r => r.Implements(knownTypes.IBaseCommand)) || type.Implements(knownTypes.IBeforeCommitDomainEventHandler);
         if (!isQueryHandler && !isCommandSide)
         {
             return;
@@ -86,7 +86,7 @@ public sealed class RequestExecutorInjectionAnalyzer : DiagnosticAnalyzer
         {
             // 型パラメータは Command か Query かを判定できない。Query は保存されないため同じスコープで実行してよい
             var request = executor.TypeArguments[0];
-            if (request is ITypeParameterSymbol || !request.Implements(knownTypes.ICommand))
+            if (request is ITypeParameterSymbol || !request.Implements(knownTypes.IBaseCommand))
             {
                 continue;
             }

@@ -240,6 +240,25 @@ public sealed class EfUnitOfWorkTests
     }
 
     [Fact]
+    public async Task トランザクション内_action完了後に呼び出し元がキャンセルしてもCommitされる()
+    {
+        await using var harness = new Harness();
+        using var cts = new CancellationTokenSource();
+
+        await harness.UnitOfWork.ExecuteInTransactionAsync(
+            async ct =>
+            {
+                harness.DbContext.Entities.Add(new TestEntity(1));
+                var affectedRows = await harness.UnitOfWork.SaveChangesAsync(ct);
+                await cts.CancelAsync();
+                return affectedRows;
+            },
+            cts.Token);
+
+        Assert.Equal([1], await harness.SavedValuesAsync());
+    }
+
+    [Fact]
     public async Task トランザクション内_ネストは例外になる()
     {
         await using var harness = new Harness();

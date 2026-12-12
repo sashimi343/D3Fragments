@@ -138,7 +138,7 @@ ASP.NET Core の [PageBase](https://learn.microsoft.com/dotnet/api/microsoft.asp
 
 #### Application_Request
 
-`D3Fragments.Application.IRequest<TResponse>` インターフェース、または `D3Fragments.Application.ICommand` インターフェースを直接または間接的に実装したクラスです。
+`D3Fragments.Application.IRequest<TResponse>` インターフェース、または `D3Fragments.Application.IBaseCommand` インターフェースを直接または間接的に実装したクラスです。
 
 #### Application_RequestHandler
 

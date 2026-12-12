@@ -76,7 +76,8 @@ public sealed class EfUnitOfWork<TContext>(
             try
             {
                 response = await action(cancellationToken).ConfigureAwait(false);
-                await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                // actionの完了時点で結果は確定しているため、Commitは呼び出し元にキャンセルさせない
+                await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
             }
             catch
             {
