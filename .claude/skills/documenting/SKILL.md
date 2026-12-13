@@ -31,8 +31,9 @@ description: >
    - `docs/ja/` のページを作成・更新する。
    - コード例は公開 API だけを使って書き、現在の API でコンパイルできることを確かめる。確認用のコードは scratchpad に置き、リポジトリに入れない。
 3. **日本語版を校正する**:
-   - `/explain-before-shorten`、`/yomiyasu:yomiyasu` の順に適用する。
-   - `/explain-before-shorten` は利用可能なスキルの一覧にある場合だけ適用する。ない場合は `/yomiyasu:yomiyasu` だけを適用し、作業の最後の報告で次のように案内する。スキルの内容を推測して代用したり、自動で導入したりしない。
+   - まず、Skillツールを使用し、利用可能なスキルの中に `/explain-before-shorten` が含まれているか確認する。
+   - `/explain-before-shorten` スキルが存在する場合、 `/explain-before-shorten`、`/yomiyasu:yomiyasu` の順に適用する。
+   - `/explain-before-shorten` スキルが存在しない場合は `/yomiyasu:yomiyasu` だけを適用し、作業の最後の報告で次のように案内する。スキルの内容を推測して代用したり、自動で導入したりしない。
      > `/explain-before-shorten` スキルが存在しなかったため、適用しませんでした。配布元（https://zenn.dev/microsoft/articles/explain-before-shorten）の `SKILL.md` を導入すると、校正に組み込まれます。
    - 既存のページを更新した場合は、変更した節だけを校正する。
    - コード、API 名、アナライザの規則のタイトルは校正の対象にしない（規則のタイトルはリソースと一致している必要がある）。
