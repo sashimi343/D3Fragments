@@ -360,7 +360,38 @@ public class CommandExecutionPolicyTests
         Assert.Equal(["Begin", "Save", "Discard", "Rollback"], unitOfWork.Calls);
     }
 
-    // 値型のリクエストはBehaviorごとにボックス化されるが、同じ実行として照合する
+    // 別スコープ（別のUnit of Work）で同じ値のCommandを実行しても、記録は混ざらない
+    [Fact]
+    public async Task 失敗時に保存するトランザクション付きCommand_保存中に別スコープで同じ値のCommandが保存できた失敗が伝わったらロールバックする()
+    {
+        var innerFailure = new DomainValidationException("inner");
+        var (inner, innerUnitOfWork, _) = CreateExecutor(new ScriptedHandler<ValueTransactionalSaveOnFailureCommand>(innerFailure));
+        var (executor, unitOfWork, _) = CreateExecutor(new ScriptedHandler<ValueTransactionalSaveOnFailureCommand>(new DomainValidationException("outer")));
+        unitOfWork.OnSave = () => inner.ExecuteAsync(new ValueTransactionalSaveOnFailureCommand(), CancellationToken.None);
+
+        var thrown = await Assert.ThrowsAsync<DomainValidationException>(() => executor.ExecuteAsync(new ValueTransactionalSaveOnFailureCommand(), CancellationToken.None));
+
+        Assert.Same(innerFailure, thrown);
+        Assert.Equal(["Begin", "Save", "Commit"], innerUnitOfWork.Calls);
+        Assert.Equal(["Begin", "Save", "Discard", "Rollback"], unitOfWork.Calls);
+    }
+
+    [Fact]
+    public async Task 失敗時に保存するトランザクション付きCommand_保存中に別スコープで同じリクエストが保存できた失敗が伝わったらロールバックする()
+    {
+        var request = new TransactionalSaveOnFailureCommand();
+        var innerFailure = new DomainValidationException("inner");
+        var (inner, _, _) = CreateExecutor(new ScriptedHandler<TransactionalSaveOnFailureCommand>(innerFailure));
+        var (executor, unitOfWork, _) = CreateExecutor(new ScriptedHandler<TransactionalSaveOnFailureCommand>(new DomainValidationException("outer")));
+        unitOfWork.OnSave = () => inner.ExecuteAsync(request, CancellationToken.None);
+
+        var thrown = await Assert.ThrowsAsync<DomainValidationException>(() => executor.ExecuteAsync(request, CancellationToken.None));
+
+        Assert.Same(innerFailure, thrown);
+        Assert.Equal(["Begin", "Save", "Discard", "Rollback"], unitOfWork.Calls);
+    }
+
+    // 値型のリクエストでも、同じUnit of Workの実行として照合する
     [Fact]
     public async Task 値型の失敗時に保存するトランザクション付きCommand_DomainExceptionなら保存してCommitする()
     {

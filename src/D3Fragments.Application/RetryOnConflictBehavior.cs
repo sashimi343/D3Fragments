@@ -25,7 +25,7 @@ public sealed class RetryOnConflictBehavior<TRequest, TResponse>(
             return await next(cancellationToken).ConfigureAwait(false);
         }
 
-        using var tracking = SavedFailures.Track(request);
+        using var tracking = SavedFailures.Track(unitOfWork);
         var maxRetryCount = options.Value.MaxConflictRetryCount;
         for (var retryCount = 1; ; retryCount++)
         {
@@ -34,7 +34,7 @@ public sealed class RetryOnConflictBehavior<TRequest, TResponse>(
                 return await next(cancellationToken).ConfigureAwait(false);
             }
             // ISaveChangesOnFailureで保存（Commit）済みの失敗はやり直さない。やり直すと変更が重複して保存されるため
-            catch (ConcurrencyConflictOccurredException exception) when (retryCount <= maxRetryCount && !SavedFailures.Contains(request, exception))
+            catch (ConcurrencyConflictOccurredException exception) when (retryCount <= maxRetryCount && !SavedFailures.Contains(unitOfWork, exception))
             {
                 // 内側のBehaviorも破棄するが、やり直しが前回の状態を引き継がないことをここで保証する
                 unitOfWork.DiscardChanges();

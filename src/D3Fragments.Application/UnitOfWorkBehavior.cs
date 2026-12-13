@@ -29,7 +29,7 @@ public sealed class UnitOfWorkBehavior<TRequest, TResponse>(
         {
             await SaveChangesAsync().ConfigureAwait(false);
             // TransactionBehaviorとRetryOnConflictBehaviorが、保存できた失敗かを判断できるよう記録する
-            SavedFailures.Add(request, exception);
+            SavedFailures.Add(unitOfWork, exception);
             throw;
         }
         catch
