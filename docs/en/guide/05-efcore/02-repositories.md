@@ -61,7 +61,7 @@ Note the following points.
 - The result of the operation is not reflected in tracked entities.
 - An `ExecuteUpdate` on an aggregate table does not update `UpdatedAt` or `Version`. Set them yourself with `SetProperty` if needed.
 - If the same aggregate is changed again after the save, `Version` is incremented twice in one command.
-- In `TransactionalTestBase`, the test transaction has already been started, so `ExecuteImmediateAsync` can be called. However, rollback on command failure cannot be verified there (the test transaction is rolled back at the end of the test).
+- In `TransactionalTestBase`, the test transaction has already been started, so `ExecuteImmediateAsync` can be called. When an `ITransactionalCommand` executed with `ExecuteAsync` fails, the data written by immediate operations is also rolled back to the state before the execution ([Testing](../50-testing.md#testing-handlers)).
 
 ### Things to note when implementing
 

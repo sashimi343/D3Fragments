@@ -1,4 +1,4 @@
-using D3Fragments.Application;
+﻿using D3Fragments.Application;
 
 using Xunit.Sdk;
 
@@ -14,6 +14,8 @@ internal sealed class Order : AggregateRoot
     {
         AddDomainEvent(new OrderPlaced(placedAt));
     }
+
+    public void Cancel(DateTimeOffset canceledAt) => AddDomainEvent(new OrderCanceled(canceledAt));
 }
 
 public class ResultAssertTests
@@ -122,6 +124,27 @@ public class DomainEventAssertTests
         await dispatcher.DispatchAfterCommitAsync(new OrderPlaced(TestTime.Now));
 
         DomainEventAssert.Raised<OrderPlaced>(spy.AfterCommitEvents);
+    }
+}
+
+public class DomainEventExtensionsTests
+{
+    [Fact]
+    public void PopDomainEvents_保持しているイベントを発行順に返して破棄する()
+    {
+        var order = new Order(TestTime.Now);
+        order.Cancel(TestTime.Now);
+
+        var events = order.PopDomainEvents();
+
+        Assert.Collection(events, e => Assert.IsType<OrderPlaced>(e), e => Assert.IsType<OrderCanceled>(e));
+        Assert.Empty(order.PopDomainEvents());
+    }
+
+    [Fact]
+    public void PopDomainEvents_nullの場合は例外になる()
+    {
+        Assert.Throws<ArgumentNullException>(() => DomainEventExtensions.PopDomainEvents(null!));
     }
 }
 

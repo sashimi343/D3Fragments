@@ -1,8 +1,9 @@
-using System.Linq.Expressions;
+﻿using System.Linq.Expressions;
 
 using D3Fragments.Application;
 using D3Fragments.EFCore;
 using D3Fragments.EFCore.DomainEvents;
+using D3Fragments.Testing.EFCore.Resources;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -53,12 +54,7 @@ public abstract class TransactionalTestBase<TDbContext, TFixture> : IAsyncLifeti
         ArgumentNullException.ThrowIfNull(fixture);
         Fixture = fixture;
         DbContext = fixture.CreateDbContext();
-        UnitOfWork = new EfUnitOfWork<TDbContext>(
-            DbContext,
-            _dispatcher,
-            new ImmediateDispatchStrategy(_dispatcher),
-            NullLogger<EfUnitOfWork<TDbContext>>.Instance,
-            Options.Create(new D3FragmentsApplicationOptions()));
+        UnitOfWork = new SavepointUnitOfWork(DbContext, _dispatcher);
     }
 
     /// <summary>
@@ -77,6 +73,10 @@ public abstract class TransactionalTestBase<TDbContext, TFixture> : IAsyncLifeti
     ///     <para xml:lang="en">Gets the Unit of Work that saves changes of <see cref="DbContext"/> and records dispatched domain events in <see cref="DispatchedEvents"/>.</para>
     ///     <para xml:lang="ja"><see cref="DbContext"/>の変更を保存し、発火したドメインイベントを<see cref="DispatchedEvents"/>に記録するUnit of Workを取得する。</para>
     /// </summary>
+    /// <remarks>
+    ///     <para xml:lang="en"><see cref="IUnitOfWork.ExecuteInTransactionAsync{TResponse}(Func{CancellationToken, Task{TResponse}}, CancellationToken)"/> runs the action within a savepoint of the test transaction, and rolls back to the savepoint when the action fails. Domain events saved in the action are recorded in <see cref="DispatchedEvents"/> after the action succeeds. As in production, a nested call throws <see cref="InvalidOperationException"/>.</para>
+    ///     <para xml:lang="ja"><see cref="IUnitOfWork.ExecuteInTransactionAsync{TResponse}(Func{CancellationToken, Task{TResponse}}, CancellationToken)"/>は、テストのトランザクションのセーブポイントの中で処理を実行し、処理が失敗した場合はセーブポイントまでロールバックする。処理の中で保存したドメインイベントは、処理が成功した後に<see cref="DispatchedEvents"/>に記録される。本番と同じく、入れ子で呼び出すと<see cref="InvalidOperationException"/>がスローされる。</para>
+    /// </remarks>
     protected IUnitOfWork UnitOfWork { get; }
 
     /// <summary>
@@ -136,12 +136,12 @@ public abstract class TransactionalTestBase<TDbContext, TFixture> : IAsyncLifeti
     }
 
     /// <summary>
-    ///     <para xml:lang="en">Executes the handler, saves the changes with <see cref="UnitOfWork"/> when the request is a command, and clears the change tracker.</para>
-    ///     <para xml:lang="ja">Handlerを実行し、リクエストがコマンドの場合は<see cref="UnitOfWork"/>で変更を保存したうえで、ChangeTrackerをクリアする。</para>
+    ///     <para xml:lang="en">Executes the handler through the pipeline behaviors of D3Fragments, and clears the change tracker.</para>
+    ///     <para xml:lang="ja">D3FragmentsのPipeline Behaviorを通してHandlerを実行し、ChangeTrackerをクリアする。</para>
     /// </summary>
     /// <remarks>
-    ///     <para xml:lang="en">This method reproduces <see cref="UnitOfWorkBehavior{TRequest, TResponse}"/> without other pipeline behaviors. <see cref="TransactionBehavior{TRequest, TResponse}"/> is not applied because the test already runs in a transaction. Domain events are dispatched when saving, and they can be verified with <see cref="DispatchedEvents"/>.</para>
-    ///     <para xml:lang="ja">このメソッドは他のPipeline Behaviorを適用せずに<see cref="UnitOfWorkBehavior{TRequest, TResponse}"/>の処理を再現する。テストはすでにトランザクション内で実行されるため、<see cref="TransactionBehavior{TRequest, TResponse}"/>は適用しない。ドメインイベントは保存時に発火し、<see cref="DispatchedEvents"/>で検証できる。</para>
+    ///     <para xml:lang="en">This method applies <see cref="TransactionBehavior{TRequest, TResponse}"/> and <see cref="UnitOfWorkBehavior{TRequest, TResponse}"/> with <see cref="UnitOfWork"/>. Pipeline behaviors defined by the application are not applied. Changes of a command are saved when the handler succeeds, and discarded when the handler throws an exception. For an <see cref="ITransactionalCommand"/>, the database is also rolled back to the state before the execution. Domain events are dispatched when saving, and they can be verified with <see cref="DispatchedEvents"/>.</para>
+    ///     <para xml:lang="ja">このメソッドは<see cref="UnitOfWork"/>を使う<see cref="TransactionBehavior{TRequest, TResponse}"/>と<see cref="UnitOfWorkBehavior{TRequest, TResponse}"/>を適用する。アプリケーションが定義したPipeline Behaviorは適用しない。コマンドの変更はHandlerが成功した場合に保存され、Handlerが例外をスローした場合は破棄される。<see cref="ITransactionalCommand"/>の場合は、データベースも実行前の状態にロールバックされる。ドメインイベントは保存時に発火し、<see cref="DispatchedEvents"/>で検証できる。</para>
     /// </remarks>
     /// <typeparam name="TRequest">
     ///     <para xml:lang="en">The type of the request.</para>
@@ -171,17 +171,157 @@ public abstract class TransactionalTestBase<TDbContext, TFixture> : IAsyncLifeti
         where TRequest : IRequest<TResponse>
     {
         ArgumentNullException.ThrowIfNull(handler);
-        var cancellationToken = TestContext.Current.CancellationToken;
-
-        var response = await handler.HandleAsync(request, cancellationToken).ConfigureAwait(false);
-        if (request is IBaseCommand)
+        var executor = new RequestExecutor<TRequest, TResponse>(handler, CreateBehaviors<TRequest, TResponse>(UnitOfWork));
+        try
         {
-            await UnitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            return await executor.ExecuteAsync(request, TestContext.Current.CancellationToken).ConfigureAwait(false);
         }
-
-        DbContext.ChangeTracker.Clear();
-        return response;
+        finally
+        {
+            DbContext.ChangeTracker.Clear();
+        }
     }
+
+    /// <summary>
+    ///     <para xml:lang="en">Executes the handler in the same way as <see cref="ExecuteAsync{TRequest, TResponse}(IRequestHandler{TRequest, TResponse}, TRequest)"/>, and returns a <see cref="DomainException"/> as a failure result.</para>
+    ///     <para xml:lang="ja"><see cref="ExecuteAsync{TRequest, TResponse}(IRequestHandler{TRequest, TResponse}, TRequest)"/>と同じ方法でHandlerを実行し、<see cref="DomainException"/>を失敗の結果として返す。</para>
+    /// </summary>
+    /// <remarks>
+    ///     <para xml:lang="en">Exceptions other than <see cref="DomainException"/> are thrown as they are.</para>
+    ///     <para xml:lang="ja"><see cref="DomainException"/>以外の例外はそのままスローされる。</para>
+    /// </remarks>
+    /// <typeparam name="TRequest">
+    ///     <para xml:lang="en">The type of the request.</para>
+    ///     <para xml:lang="ja">リクエストの型。</para>
+    /// </typeparam>
+    /// <typeparam name="TResponse">
+    ///     <para xml:lang="en">The type of the response.</para>
+    ///     <para xml:lang="ja">レスポンスの型。</para>
+    /// </typeparam>
+    /// <param name="handler">
+    ///     <para xml:lang="en">The handler under test.</para>
+    ///     <para xml:lang="ja">テスト対象のHandler。</para>
+    /// </param>
+    /// <param name="request">
+    ///     <para xml:lang="en">The request to handle.</para>
+    ///     <para xml:lang="ja">処理するリクエスト。</para>
+    /// </param>
+    /// <returns>
+    ///     <para xml:lang="en">A success result that holds the response, or a failure result that holds the errors of the <see cref="DomainException"/>.</para>
+    ///     <para xml:lang="ja">レスポンスを保持する成功の結果、または<see cref="DomainException"/>のエラーを保持する失敗の結果。</para>
+    /// </returns>
+    /// <exception cref="ArgumentNullException">
+    ///     <para xml:lang="en">Thrown when <paramref name="handler"/> is <see langword="null"/>.</para>
+    ///     <para xml:lang="ja"><paramref name="handler"/>が<see langword="null"/>の場合にスローされる。</para>
+    /// </exception>
+    protected async Task<Result<TResponse>> TryExecuteAsync<TRequest, TResponse>(IRequestHandler<TRequest, TResponse> handler, TRequest request)
+        where TRequest : IRequest<TResponse>
+    {
+        try
+        {
+            return Result<TResponse>.Success(await ExecuteAsync(handler, request).ConfigureAwait(false));
+        }
+        catch (DomainException exception)
+        {
+            return Result<TResponse>.Failure(exception.Errors);
+        }
+    }
+
+    /// <summary>
+    ///     <para xml:lang="en">Executes the handler of a command without a response in the same way as <see cref="ExecuteAsync{TRequest, TResponse}(IRequestHandler{TRequest, TResponse}, TRequest)"/>, and returns a <see cref="DomainException"/> as a failure result.</para>
+    ///     <para xml:lang="ja">応答の無いコマンドのHandlerを<see cref="ExecuteAsync{TRequest, TResponse}(IRequestHandler{TRequest, TResponse}, TRequest)"/>と同じ方法で実行し、<see cref="DomainException"/>を失敗の結果として返す。</para>
+    /// </summary>
+    /// <remarks>
+    ///     <para xml:lang="en">Exceptions other than <see cref="DomainException"/> are thrown as they are.</para>
+    ///     <para xml:lang="ja"><see cref="DomainException"/>以外の例外はそのままスローされる。</para>
+    /// </remarks>
+    /// <typeparam name="TRequest">
+    ///     <para xml:lang="en">The type of the command.</para>
+    ///     <para xml:lang="ja">コマンドの型。</para>
+    /// </typeparam>
+    /// <param name="handler">
+    ///     <para xml:lang="en">The handler under test.</para>
+    ///     <para xml:lang="ja">テスト対象のHandler。</para>
+    /// </param>
+    /// <param name="request">
+    ///     <para xml:lang="en">The command to handle.</para>
+    ///     <para xml:lang="ja">処理するコマンド。</para>
+    /// </param>
+    /// <returns>
+    ///     <para xml:lang="en">A success result, or a failure result that holds the errors of the <see cref="DomainException"/>.</para>
+    ///     <para xml:lang="ja">成功の結果、または<see cref="DomainException"/>のエラーを保持する失敗の結果。</para>
+    /// </returns>
+    /// <exception cref="ArgumentNullException">
+    ///     <para xml:lang="en">Thrown when <paramref name="handler"/> is <see langword="null"/>.</para>
+    ///     <para xml:lang="ja"><paramref name="handler"/>が<see langword="null"/>の場合にスローされる。</para>
+    /// </exception>
+    protected async Task<Result> TryExecuteAsync<TRequest>(IRequestHandler<TRequest> handler, TRequest request)
+        where TRequest : ICommand
+    {
+        try
+        {
+            await ExecuteAsync(handler, request).ConfigureAwait(false);
+            return Result.Success();
+        }
+        catch (DomainException exception)
+        {
+            return Result.Failure(exception.Errors);
+        }
+    }
+
+    /// <summary>
+    ///     <para xml:lang="en">Invokes the before-commit domain event handler, saves the changes with <see cref="UnitOfWork"/>, and clears the change tracker.</para>
+    ///     <para xml:lang="ja">Commit前のドメインイベントハンドラーを呼び出し、<see cref="UnitOfWork"/>で変更を保存したうえで、ChangeTrackerをクリアする。</para>
+    /// </summary>
+    /// <remarks>
+    ///     <para xml:lang="en">As in production, <see cref="CancellationToken.None"/> is passed to the handler. When the handler or the save throws an exception, the changes are discarded, data written to the database by the handler is rolled back, and the exception is thrown as it is. Domain events raised by the aggregates that the handler changed are recorded in <see cref="DispatchedEvents"/>, and their handlers are not invoked. An after-commit domain event handler does not save changes, so call its <c>HandleAsync</c> method directly.</para>
+    ///     <para xml:lang="ja">本番と同じく、ハンドラーには<see cref="CancellationToken.None"/>を渡す。ハンドラーまたは保存が例外をスローした場合は、変更を破棄し、ハンドラーがデータベースに書き込んだ内容をロールバックしたうえで、例外をそのままスローする。ハンドラーが変更した集約が発行したドメインイベントは<see cref="DispatchedEvents"/>に記録され、そのハンドラーは呼び出されない。Commit後のドメインイベントハンドラーは変更を保存しないため、<c>HandleAsync</c>メソッドを直接呼び出すこと。</para>
+    /// </remarks>
+    /// <typeparam name="TEvent">
+    ///     <para xml:lang="en">The type of the domain event.</para>
+    ///     <para xml:lang="ja">ドメインイベントの型。</para>
+    /// </typeparam>
+    /// <param name="handler">
+    ///     <para xml:lang="en">The handler under test.</para>
+    ///     <para xml:lang="ja">テスト対象のハンドラー。</para>
+    /// </param>
+    /// <param name="domainEvent">
+    ///     <para xml:lang="en">The domain event to handle.</para>
+    ///     <para xml:lang="ja">処理するドメインイベント。</para>
+    /// </param>
+    /// <returns>
+    ///     <para xml:lang="en">A task that represents the asynchronous operation.</para>
+    ///     <para xml:lang="ja">非同期操作を表すタスク。</para>
+    /// </returns>
+    /// <exception cref="ArgumentNullException">
+    ///     <para xml:lang="en">Thrown when <paramref name="handler"/> is <see langword="null"/>.</para>
+    ///     <para xml:lang="ja"><paramref name="handler"/>が<see langword="null"/>の場合にスローされる。</para>
+    /// </exception>
+    protected async Task HandleEventAsync<TEvent>(IBeforeCommitDomainEventHandler<TEvent> handler, TEvent domainEvent)
+        where TEvent : IDomainEvent
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        try
+        {
+            // 本番ではUnitOfWorkBehaviorの保存から呼ばれるため、ハンドラーと保存にはキャンセルできないトークンを渡す
+            await UnitOfWork.ExecuteInTransactionAsync(
+                async ct =>
+                {
+                    await handler.HandleAsync(domainEvent, ct).ConfigureAwait(false);
+                    return await UnitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
+                },
+                CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            DbContext.ChangeTracker.Clear();
+        }
+    }
+
+    // 本番のAddD3FragmentsApplicationが登録するPipeline Behaviorと同じものを並べる（一致はテストで検証する）
+    internal static IPipelineBehavior<TRequest, TResponse>[] CreateBehaviors<TRequest, TResponse>(IUnitOfWork unitOfWork)
+        where TRequest : IRequest<TResponse>
+        => [new TransactionBehavior<TRequest, TResponse>(unitOfWork), new UnitOfWorkBehavior<TRequest, TResponse>(unitOfWork)];
 
     /// <summary>
     ///     <para xml:lang="en">Verifies that the database contains an entity that matches the predicate.</para>
@@ -225,5 +365,87 @@ public abstract class TransactionalTestBase<TDbContext, TFixture> : IAsyncLifeti
         where TEntity : class
     {
         Assert.False(await DbContext.Set<TEntity>().AnyAsync(predicate, TestContext.Current.CancellationToken).ConfigureAwait(false));
+    }
+
+    // テストのトランザクションの中では新しいトランザクションを開始できないため、トランザクションをセーブポイントで再現する
+    private sealed class SavepointUnitOfWork : IUnitOfWork, IDomainEventDispatchStrategy
+    {
+        private const string SavepointName = "d3fragments_transactional_command";
+
+        private readonly TDbContext _dbContext;
+        private readonly SpyDomainEventDispatcher _dispatcher;
+        private readonly EfUnitOfWork<TDbContext> _inner;
+
+        // セーブポイントの中で保存したイベント。本番のCommit後と同じく、処理が成功してから配信する
+        private List<IDomainEvent>? _pendingEvents;
+
+        public SavepointUnitOfWork(TDbContext dbContext, SpyDomainEventDispatcher dispatcher)
+        {
+            _dbContext = dbContext;
+            _dispatcher = dispatcher;
+            _inner = new EfUnitOfWork<TDbContext>(
+                dbContext,
+                dispatcher,
+                this,
+                NullLogger<EfUnitOfWork<TDbContext>>.Instance,
+                Options.Create(new D3FragmentsApplicationOptions()));
+        }
+
+        public Task<int> SaveChangesAsync(CancellationToken cancellationToken) => _inner.SaveChangesAsync(cancellationToken);
+
+        public void DiscardChanges() => _inner.DiscardChanges();
+
+        public async Task<TResponse> ExecuteInTransactionAsync<TResponse>(
+            Func<CancellationToken, Task<TResponse>> action,
+            CancellationToken cancellationToken)
+        {
+            // 本番のEfUnitOfWorkと同じく入れ子を拒否する。許すと内側のセーブポイントと保留中のイベントで外側の状態を上書きしてしまう
+            if (_pendingEvents is not null)
+            {
+                throw new InvalidOperationException(ExceptionMessages.InvalidOperationException_TransactionAlreadyStarted);
+            }
+
+            var transaction = _dbContext.Database.CurrentTransaction!;
+            await transaction.CreateSavepointAsync(SavepointName, cancellationToken).ConfigureAwait(false);
+            _pendingEvents = [];
+            TResponse response;
+            try
+            {
+                response = await action(cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                _pendingEvents = null;
+                _inner.DiscardChanges();
+                await transaction.RollbackToSavepointAsync(SavepointName, CancellationToken.None).ConfigureAwait(false);
+                throw;
+            }
+
+            var events = _pendingEvents;
+            _pendingEvents = null;
+            await DispatchAsync(events).ConfigureAwait(false);
+            return response;
+        }
+
+        public Task PrepareAsync(DbContext dbContext, IReadOnlyList<IDomainEvent> events, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task DispatchAfterCommitAsync(IReadOnlyList<IDomainEvent> events, CancellationToken cancellationToken)
+        {
+            if (_pendingEvents is null)
+            {
+                return DispatchAsync(events);
+            }
+
+            _pendingEvents.AddRange(events);
+            return Task.CompletedTask;
+        }
+
+        private async Task DispatchAsync(IEnumerable<IDomainEvent> events)
+        {
+            foreach (var domainEvent in events)
+            {
+                await _dispatcher.DispatchAfterCommitAsync(domainEvent).ConfigureAwait(false);
+            }
+        }
     }
 }

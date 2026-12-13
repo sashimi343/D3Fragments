@@ -61,7 +61,7 @@ public Task<int> DeleteExpiredAsync(DateOnly today, CancellationToken cancellati
 - 操作の結果は、追跡中のエンティティには反映されません。
 - 集約のテーブルに対する `ExecuteUpdate` では、`UpdatedAt`・`Version` は更新されません。必要であれば、`SetProperty` で自分で設定してください。
 - 途中の保存の後で同じ集約をもう一度変更すると、1つの Command で `Version` が2回加算されます。
-- `TransactionalTestBase` の中ではテスト用のトランザクションが開始済みのため、`ExecuteImmediateAsync` を呼び出せます。ただし、Command の失敗によるロールバックは確認できません（テスト用のトランザクションはテストの終了時にロールバックされます）。
+- `TransactionalTestBase` の中ではテスト用のトランザクションが開始済みのため、`ExecuteImmediateAsync` を呼び出せます。`ExecuteAsync` で実行した `ITransactionalCommand` が失敗すると、即時の操作で書き込んだ内容も実行前の状態に戻ります（[テスト](../50-testing.md#handler-のテスト)）。
 
 ### 実装するときの注意
 

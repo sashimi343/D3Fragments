@@ -1,10 +1,11 @@
-using D3Fragments.Application;
+﻿using D3Fragments.Application;
 using D3Fragments.EFCore;
 using D3Fragments.Testing.EFCore.Tests;
 
 using DotNet.Testcontainers.Containers;
 
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 using Testcontainers.PostgreSql;
 
@@ -15,6 +16,8 @@ using Xunit.Sdk;
 namespace D3Fragments.Testing.EFCore.Tests;
 
 public sealed record OrderPlaced(UuidV7 OrderId, DateTimeOffset OccurredAt) : IDomainEvent;
+
+public sealed record OrderRenamed(UuidV7 OrderId, DateTimeOffset OccurredAt) : IDomainEvent;
 
 public sealed class Order : AggregateRoot
 {
@@ -31,6 +34,12 @@ public sealed class Order : AggregateRoot
         order.AddDomainEvent(new OrderPlaced(order.Id, TestTime.Now));
         return order;
     }
+
+    public void Rename(string name)
+    {
+        Name = name;
+        AddDomainEvent(new OrderRenamed(Id, TestTime.Now));
+    }
 }
 
 public sealed class TestDbContext(DbContextOptions<TestDbContext> options) : D3DbContext(options)
@@ -38,7 +47,11 @@ public sealed class TestDbContext(DbContextOptions<TestDbContext> options) : D3D
     public DbSet<Order> Orders => Set<Order>();
 }
 
-public sealed class OrderRepository(TestDbContext dbContext) : RepositoryBase<TestDbContext, Order>(dbContext);
+public sealed class OrderRepository(TestDbContext dbContext) : RepositoryBase<TestDbContext, Order>(dbContext)
+{
+    // 即時の操作の前に、追跡中の変更をデータベースへ書き込む
+    public Task<int> FlushAsync(CancellationToken cancellationToken) => ExecuteImmediateAsync(_ => Task.FromResult(0), cancellationToken);
+}
 
 public sealed record PlaceOrderCommand(string Name) : ICommand<UuidV7>;
 
@@ -49,6 +62,69 @@ public sealed class PlaceOrderHandler(OrderRepository repository) : IRequestHand
         var order = Order.Place(request.Name);
         repository.Add(order);
         return Task.FromResult(order.Id);
+    }
+}
+
+// 追加した集約を即時の操作でデータベースへ書き込んでから失敗するCommand
+public sealed record FailingTransactionalCommand(string Name) : ICommand, ITransactionalCommand;
+
+public sealed record FailingCommand(string Name) : ICommand;
+
+public sealed class FailingTransactionalHandler(OrderRepository repository, Exception exception) : IRequestHandler<FailingTransactionalCommand>
+{
+    public async Task HandleAsync(FailingTransactionalCommand request, CancellationToken cancellationToken)
+    {
+        repository.Add(Order.Place(request.Name));
+        await repository.FlushAsync(cancellationToken);
+        throw exception;
+    }
+}
+
+public sealed class FailingHandler(OrderRepository repository, Exception exception) : IRequestHandler<FailingCommand>
+{
+    public Task HandleAsync(FailingCommand request, CancellationToken cancellationToken)
+    {
+        repository.Add(Order.Place(request.Name));
+        throw exception;
+    }
+}
+
+public sealed record RenameOrderCommand(UuidV7 OrderId, string Name) : ICommand, ITransactionalCommand;
+
+public sealed class RenameOrderHandler(OrderRepository repository) : IRequestHandler<RenameOrderCommand>
+{
+    public async Task HandleAsync(RenameOrderCommand request, CancellationToken cancellationToken)
+    {
+        var order = await repository.FindAsync(request.OrderId, cancellationToken) ?? throw new InvalidOperationException();
+        order.Rename(request.Name);
+    }
+}
+
+public sealed class RenameOnPlacedHandler(OrderRepository repository, string name, Exception? exception = null)
+    : IBeforeCommitDomainEventHandler<OrderPlaced>
+{
+    public CancellationToken ReceivedToken { get; private set; }
+
+    public async Task HandleAsync(OrderPlaced domainEvent, CancellationToken cancellationToken)
+    {
+        ReceivedToken = cancellationToken;
+        var order = await repository.FindAsync(domainEvent.OrderId, cancellationToken) ?? throw new InvalidOperationException();
+        order.Rename(name);
+        if (exception is not null)
+        {
+            throw exception;
+        }
+    }
+}
+
+// 集約を即時の操作でデータベースへ書き込んでから失敗するハンドラー
+public sealed class FlushThenFailOnPlacedHandler(OrderRepository repository, string name) : IBeforeCommitDomainEventHandler<OrderPlaced>
+{
+    public async Task HandleAsync(OrderPlaced domainEvent, CancellationToken cancellationToken)
+    {
+        repository.Add(Order.Place(name));
+        await repository.FlushAsync(cancellationToken);
+        throw new DomainException(Error.Validation("e"));
     }
 }
 
@@ -169,10 +245,246 @@ public sealed class TransactionalTestBaseTests(PostgreSqlFixture fixture)
     }
 
     [Fact]
+    public async Task ExecuteAsync_トランザクション付きのコマンドの変更を保存する()
+    {
+        var order = Order.Place(TestData.Unique("before"));
+        await SeedAsync(order);
+        var name = TestData.Unique("after");
+
+        await ExecuteAsync(new RenameOrderHandler(new OrderRepository(DbContext)), new RenameOrderCommand(order.Id, name));
+
+        await AssertEntityExistsAsync<Order>(x => x.Id == order.Id && x.Name == name);
+        Assert.Equal(order.Id, DomainEventAssert.Raised<OrderRenamed>(DispatchedEvents).OrderId);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_例外の場合は変更を破棄して例外をスローする()
+    {
+        var name = TestData.Unique("failing");
+        var exception = new InvalidOperationException();
+
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => ExecuteAsync(new FailingHandler(new OrderRepository(DbContext), exception), new FailingCommand(name)));
+
+        Assert.Same(exception, thrown);
+        Assert.Empty(DbContext.ChangeTracker.Entries());
+        // 破棄した変更が後続の保存に混ざらない
+        await UnitOfWork.SaveChangesAsync(TestContext.Current.CancellationToken);
+        await AssertEntityNotExistsAsync<Order>(x => x.Name == name);
+        Assert.Empty(DispatchedEvents);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_トランザクション付きのコマンドが失敗した場合はデータベースへの書き込みもロールバックする()
+    {
+        var seeded = Order.Place(TestData.Unique("seeded"));
+        await SeedAsync(seeded);
+        var name = TestData.Unique("failing");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => ExecuteAsync(new FailingTransactionalHandler(new OrderRepository(DbContext), new InvalidOperationException()), new FailingTransactionalCommand(name)));
+
+        await AssertEntityNotExistsAsync<Order>(x => x.Name == name);
+        // 実行前のデータは残り、テストのトランザクションは引き続き使える
+        await AssertEntityExistsAsync<Order>(x => x.Id == seeded.Id);
+        Assert.Empty(DispatchedEvents);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_トランザクション付きのコマンドを続けて実行できる()
+    {
+        var first = TestData.Unique("first");
+        var second = TestData.Unique("second");
+
+        await Assert.ThrowsAsync<DomainException>(
+            () => ExecuteAsync(new FailingTransactionalHandler(new OrderRepository(DbContext), new DomainException(Error.Validation("e"))), new FailingTransactionalCommand(first)));
+        await Assert.ThrowsAsync<DomainException>(
+            () => ExecuteAsync(new FailingTransactionalHandler(new OrderRepository(DbContext), new DomainException(Error.Validation("e"))), new FailingTransactionalCommand(second)));
+
+        await AssertEntityNotExistsAsync<Order>(x => x.Name == first || x.Name == second);
+    }
+
+    [Fact]
+    public async Task TryExecuteAsync_成功の場合はレスポンスを返す()
+    {
+        var name = TestData.Unique("command");
+
+        var result = await TryExecuteAsync(new PlaceOrderHandler(new OrderRepository(DbContext)), new PlaceOrderCommand(name));
+
+        var id = ResultAssert.IsSuccess(result);
+        await AssertEntityExistsAsync<Order>(x => x.Id == id && x.Name == name);
+    }
+
+    [Fact]
+    public async Task TryExecuteAsync_ドメイン例外の場合はエラーを返し変更をロールバックする()
+    {
+        var name = TestData.Unique("failing");
+        var error = Error.Conflict("conflict");
+
+        var result = await TryExecuteAsync(
+            new FailingTransactionalHandler(new OrderRepository(DbContext), new DomainException(error)), new FailingTransactionalCommand(name));
+
+        Assert.Same(error, Assert.Single(ResultAssert.IsFailure(result)));
+        await AssertEntityNotExistsAsync<Order>(x => x.Name == name);
+    }
+
+    [Fact]
+    public async Task TryExecuteAsync_ドメイン例外以外はそのままスローする()
+    {
+        var handler = new FailingHandler(new OrderRepository(DbContext), new InvalidOperationException());
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => TryExecuteAsync(handler, new FailingCommand(TestData.Unique("failing"))));
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => TryExecuteAsync<FailingCommand, Unit>(handler, new FailingCommand(TestData.Unique("failing"))));
+    }
+
+    [Fact]
+    public async Task TryExecuteAsync_応答の無いコマンドの成功と失敗を返す()
+    {
+        var order = Order.Place(TestData.Unique("before"));
+        await SeedAsync(order);
+        var name = TestData.Unique("after");
+        var error = Error.Validation("invalid");
+
+        ResultAssert.IsSuccess(await TryExecuteAsync(new RenameOrderHandler(new OrderRepository(DbContext)), new RenameOrderCommand(order.Id, name)));
+        var failure = await TryExecuteAsync(new FailingHandler(new OrderRepository(DbContext), new DomainException(error)), new FailingCommand(TestData.Unique("failing")));
+
+        await AssertEntityExistsAsync<Order>(x => x.Id == order.Id && x.Name == name);
+        Assert.Same(error, Assert.Single(ResultAssert.IsFailure(failure)));
+    }
+
+    [Fact]
+    public async Task HandleEventAsync_ハンドラの変更を保存し発火したイベントを記録する()
+    {
+        var order = Order.Place(TestData.Unique("before"));
+        await SeedAsync(order);
+        var name = TestData.Unique("after");
+
+        await HandleEventAsync(new RenameOnPlacedHandler(new OrderRepository(DbContext), name), new OrderPlaced(order.Id, TestTime.Now));
+
+        await AssertEntityExistsAsync<Order>(x => x.Id == order.Id && x.Name == name);
+        Assert.Equal(order.Id, DomainEventAssert.Raised<OrderRenamed>(DispatchedEvents).OrderId);
+        Assert.Empty(DbContext.ChangeTracker.Entries());
+    }
+
+    [Fact]
+    public async Task HandleEventAsync_本番と同じくキャンセルできないトークンをハンドラに渡す()
+    {
+        var order = Order.Place(TestData.Unique("before"));
+        await SeedAsync(order);
+        var handler = new RenameOnPlacedHandler(new OrderRepository(DbContext), TestData.Unique("after"));
+
+        await HandleEventAsync(handler, new OrderPlaced(order.Id, TestTime.Now));
+
+        Assert.False(handler.ReceivedToken.CanBeCanceled);
+    }
+
+    [Fact]
+    public async Task HandleEventAsync_失敗した場合はハンドラが即時の操作で書き込んだ内容もロールバックする()
+    {
+        var name = TestData.Unique("flushed");
+
+        await Assert.ThrowsAsync<DomainException>(
+            () => HandleEventAsync(new FlushThenFailOnPlacedHandler(new OrderRepository(DbContext), name), new OrderPlaced(UuidV7.NewUuidV7(), TestTime.Now)));
+
+        await AssertEntityNotExistsAsync<Order>(x => x.Name == name);
+    }
+
+    [Fact]
+    public async Task UnitOfWork_トランザクションの中で保存したイベントは処理が成功してから記録する()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var failed = TestData.Unique("failed");
+        var succeeded = TestData.Unique("succeeded");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => UnitOfWork.ExecuteInTransactionAsync<int>(
+            async ct =>
+            {
+                DbContext.Add(Order.Place(failed));
+                await UnitOfWork.SaveChangesAsync(ct);
+                throw new InvalidOperationException();
+            },
+            cancellationToken));
+
+        Assert.Empty(DispatchedEvents);
+        await AssertEntityNotExistsAsync<Order>(x => x.Name == failed);
+
+        var savedEventsInScope = -1;
+        await UnitOfWork.ExecuteInTransactionAsync(
+            async ct =>
+            {
+                DbContext.Add(Order.Place(succeeded));
+                var affected = await UnitOfWork.SaveChangesAsync(ct);
+                savedEventsInScope = DispatchedEvents.Count;
+                return affected;
+            },
+            cancellationToken);
+
+        Assert.Equal(0, savedEventsInScope);
+        DomainEventAssert.Raised<OrderPlaced>(DispatchedEvents);
+    }
+
+    [Fact]
+    public async Task HandleEventAsync_例外の場合は変更を破棄して例外をスローする()
+    {
+        var before = TestData.Unique("before");
+        var order = Order.Place(before);
+        await SeedAsync(order);
+        var exception = new DomainException(Error.Validation("e"));
+
+        var thrown = await Assert.ThrowsAsync<DomainException>(
+            () => HandleEventAsync(new RenameOnPlacedHandler(new OrderRepository(DbContext), TestData.Unique("after"), exception), new OrderPlaced(order.Id, TestTime.Now)));
+
+        Assert.Same(exception, thrown);
+        Assert.Empty(DbContext.ChangeTracker.Entries());
+        await UnitOfWork.SaveChangesAsync(TestContext.Current.CancellationToken);
+        await AssertEntityExistsAsync<Order>(x => x.Id == order.Id && x.Name == before);
+        Assert.Empty(DispatchedEvents);
+    }
+
+    [Fact]
+    public void ExecuteAsyncで適用するPipelineBehaviorは本番で登録されるものと一致する()
+    {
+        var registered = new ServiceCollection()
+            .AddD3FragmentsApplication([typeof(DomainEventAssert).Assembly])
+            .Where(x => x.ServiceType == typeof(IPipelineBehavior<,>))
+            .Select(x => x.ImplementationType!)
+            .ToHashSet();
+
+        var applied = CreateBehaviors<PlaceOrderCommand, UuidV7>(UnitOfWork)
+            .Select(x => x.GetType().GetGenericTypeDefinition())
+            .ToHashSet();
+
+        Assert.Equal(registered, applied);
+    }
+
+    [Fact]
+    public async Task UnitOfWork_トランザクションの入れ子は例外になり外側の書き込みはロールバックされる()
+    {
+        var outer = TestData.Unique("outer");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => UnitOfWork.ExecuteInTransactionAsync(
+            async ct =>
+            {
+                DbContext.Add(Order.Place(outer));
+                await UnitOfWork.SaveChangesAsync(ct);
+                await ExecuteAsync(new RenameOrderHandler(new OrderRepository(DbContext)), new RenameOrderCommand(UuidV7.NewUuidV7(), "inner"));
+                return 0;
+            },
+            TestContext.Current.CancellationToken));
+
+        await AssertEntityNotExistsAsync<Order>(x => x.Name == outer);
+        Assert.Empty(DispatchedEvents);
+    }
+
+    [Fact]
     public async Task 不正な引数は例外になる()
     {
         Assert.Throws<ArgumentNullException>(() => new SeedOnlyTest(null!));
         await Assert.ThrowsAsync<ArgumentNullException>(() => ExecuteAsync<PlaceOrderCommand, UuidV7>(null!, new PlaceOrderCommand("x")));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => TryExecuteAsync<PlaceOrderCommand, UuidV7>(null!, new PlaceOrderCommand("x")));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => TryExecuteAsync<RenameOrderCommand>(null!, new RenameOrderCommand(UuidV7.NewUuidV7(), "x")));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => HandleEventAsync<OrderPlaced>(null!, new OrderPlaced(UuidV7.NewUuidV7(), TestTime.Now)));
     }
 
     private sealed class SeedOnlyTest(PostgreSqlFixture fixture)

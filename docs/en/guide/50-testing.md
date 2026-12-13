@@ -6,7 +6,7 @@ This page describes a testing strategy for applications that use D3Fragments and
 
 | Package | Contents | Main dependencies |
 |---|---|---|
-| `Sashimi343.D3Fragments.Testing` | `ResultAssert`, `DomainEventAssert`, `SpyDomainEventDispatcher`, `TestData`, `TestTime` | xunit.v3.assert, Microsoft.Extensions.TimeProvider.Testing |
+| `Sashimi343.D3Fragments.Testing` | `ResultAssert`, `DomainEventAssert`, `DomainEventExtensions`, `SpyDomainEventDispatcher`, `TestData`, `TestTime` | xunit.v3.assert, Microsoft.Extensions.TimeProvider.Testing |
 | `Sashimi343.D3Fragments.Testing.EFCore` | `DatabaseContainerFixture`, `TransactionalTestBase` | Sashimi343.D3Fragments.EFCore, Testcontainers, xunit.v3.extensibility.core |
 
 Reference DBMS-specific packages (such as `Testcontainers.PostgreSql` and `Npgsql.EntityFrameworkCore.PostgreSQL`) from the application's test projects.
@@ -22,7 +22,7 @@ Reference DBMS-specific packages (such as `Testcontainers.PostgreSql` and `Npgsq
 
 - Repositories also implement complex reads, so do not create fakes for them. Handler tests also use the real repositories against a real database.
 - Only one database container is started for the whole test assembly. The cost per test is just starting and rolling back a transaction.
-- For domain events, verify only that they were raised. Verify domain event handlers in separate tests.
+- For domain events, verify only that they were raised. Verify domain event handlers in separate tests ([Testing domain event handlers](#testing-domain-event-handlers)).
 
 ### Example test project structure
 
@@ -97,10 +97,67 @@ public sealed class PlaceOrderHandlerTests(AppDbFixture fixture) : AppDbTestBase
 ```
 
 - Always create repositories by passing `DbContext`. Other `DbContext` instances cannot see the data inside the transaction.
-- `ExecuteAsync` runs the handler and returns the handler's response. For a Command, it then saves with `UnitOfWork.SaveChangesAsync` and clears the change tracker. Because this goes through the same save process as `UnitOfWorkBehavior` in production, the raised domain events are recorded in `DispatchedEvents`.
-- `TransactionBehavior` is not applied, because the test itself runs inside a transaction. If a handler calls `IUnitOfWork.ExecuteInTransactionAsync` directly, the transactions are nested and it fails.
+- `ExecuteAsync` runs the handler through the same `TransactionBehavior` and `UnitOfWorkBehavior` as in production, and returns the handler's response. Pipeline behaviors defined in the application are not applied.
+- The changes of a Command are saved when the handler succeeds, and discarded when it throws an exception. For an `ITransactionalCommand`, data written to the database during the handler (such as by `ExecuteImmediateAsync`) is also rolled back to the state before the execution. In both cases, the change tracker is cleared after the execution.
+- The raised domain events are recorded in `DispatchedEvents`.
+- A new transaction cannot be started inside the test transaction, so an `ITransactionalCommand` is executed after creating a savepoint, and is rolled back to the savepoint when it fails. SQL Server's MARS (Multiple Active Result Sets) cannot be used together with savepoints, so do not enable MARS on the test connection.
 - If a handler needs `IUnitOfWork`, pass the base class's `UnitOfWork` property.
 - To verify the saved state in detail, retrieve it again through a repository. After `ExecuteAsync`, the change tracker has been cleared, so the data is read from the database.
+
+### Testing failures
+
+For cases where the handler throws a `DomainException`, receive it as a failed `Result` with `TryExecuteAsync` and verify it.
+
+```csharp
+[Fact]
+public async Task SuspendedCustomerCannotPlaceOrder()
+{
+    var customer = CustomerTestFactory.CreateSuspended();
+    await SeedAsync(customer);
+    var handler = new PlaceOrderHandler(new OrderRepository(DbContext), new CustomerRepository(DbContext));
+
+    var result = await TryExecuteAsync(handler, new PlaceOrderCommand(customer.Id));
+
+    ResultAssert.HasError(result, ErrorType.Conflict);
+    await AssertEntityNotExistsAsync<Order>(x => x.CustomerId == customer.Id);
+}
+```
+
+- The changes are discarded in the same way as `ExecuteAsync`.
+- Exceptions other than `DomainException` are thrown as they are.
+- For a Command without a response, `TryExecuteAsync` returns `Result`.
+
+## Testing domain event handlers
+
+### Before-commit handlers
+
+Pass the handler and the event to `HandleEventAsync`.
+After invoking the handler, it saves with `UnitOfWork.SaveChangesAsync` and clears the change tracker.
+As in production, `CancellationToken.None` is passed to the handler's `cancellationToken`.
+If the handler or the save throws an exception, it discards the changes, rolls back the data that the handler wrote to the database, and then throws the exception.
+
+```csharp
+[Fact]
+public async Task MemberWithOverdueReturnIsSuspended()
+{
+    var member = MemberTestFactory.Create();
+    await SeedAsync(member);
+    var handler = new SuspendMemberOnOverdueReturnHandler(new MemberRepository(DbContext));
+
+    await HandleEventAsync(handler, BookReturnedDomainEventTestFactory.CreateOverdue(member.Id));
+
+    Member saved = await new MemberRepository(DbContext).FindOrThrowAsync(member.Id, TestContext.Current.CancellationToken);
+    Assert.True(saved.IsLoanSuspended);
+}
+```
+
+Events raised by the aggregates that the handler changed are recorded in `DispatchedEvents`.
+The handlers of those events are not invoked.
+
+### After-commit handlers
+
+After-commit handlers do not save changes, so call `HandleAsync` directly.
+If the handler executes a Command, replace `IRequestExecutor` with a spy and verify that it was called and the content of the request.
 
 ## Testing the domain
 
@@ -124,6 +181,26 @@ public void EmptyTitleIsAValidationError()
     var result = BookTitle.TryCreate("");
 
     ResultAssert.HasError(result, ErrorType.Validation);
+}
+```
+
+To exclude the events raised while arranging the test from the verification, take them out and discard them with `PopDomainEvents` before the action.
+`DomainEventAssert.Raised` verifies that there is exactly one matching event, so it fails when multiple events of the same type are raised.
+In that case, verify the return value of `PopDomainEvents` directly.
+
+```csharp
+[Fact]
+public void ChangingQuantityTwiceRaisesTwoEvents()
+{
+    var order = OrderTestFactory.CreatePlaced();
+    order.PopDomainEvents(); // exclude the event raised when the order was placed
+
+    order.ChangeQuantity(2);
+    order.ChangeQuantity(3);
+
+    var events = order.PopDomainEvents();
+    Assert.Equal(2, events.Count);
+    Assert.All(events, e => Assert.IsType<OrderQuantityChanged>(e));
 }
 ```
 
@@ -177,6 +254,7 @@ await SeedAsync(orders); // An IEnumerable can be passed as is
 
 - @D3Fragments.Testing.ResultAssert
 - @D3Fragments.Testing.DomainEventAssert
+- @D3Fragments.Testing.DomainEventExtensions
 - @D3Fragments.Testing.TestData
 - @D3Fragments.Testing.TestTime
 - <xref:D3Fragments.Testing.EFCore.DatabaseContainerFixture`1>
