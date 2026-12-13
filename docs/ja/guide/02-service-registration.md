@@ -49,7 +49,7 @@ services.AddD3FragmentsApplication(assemblies, configure: null);
 | 引数 | 内容 |
 |---|---|
 | `assemblies` | Handler とドメインイベントハンドラを探すアセンブリ。1つ以上必要 |
-| `configure` | `D3FragmentsApplicationOptions` を設定するデリゲート（省略可）。設定項目は [ドメインイベントハンドラ](04-application/03-domain-event-handlers.md) を参照 |
+| `configure` | `D3FragmentsApplicationOptions` を設定するデリゲート（省略可）。設定項目は [ドメインイベントハンドラ](04-application/03-domain-event-handlers.md#ログのイベント-id) と [Pipeline とトランザクション](04-application/02-pipeline-and-transactions.md#競合したらやり直す) を参照 |
 
 登録するサービスは次のとおりです。
 
@@ -57,7 +57,7 @@ services.AddD3FragmentsApplication(assemblies, configure: null);
 |---|---|---|
 | `IRequestExecutor<TRequest, TResponse>` | `RequestExecutor<TRequest, TResponse>` | Scoped |
 | `IIsolatedRequestExecutor<TRequest, TResponse>` | `IsolatedRequestExecutor<TRequest, TResponse>` | Scoped |
-| `IPipelineBehavior<TRequest, TResponse>` | `TransactionBehavior<TRequest, TResponse>`、`UnitOfWorkBehavior<TRequest, TResponse>` | Scoped |
+| `IPipelineBehavior<TRequest, TResponse>` | `RetryOnConflictBehavior<TRequest, TResponse>`、`TransactionBehavior<TRequest, TResponse>`、`UnitOfWorkBehavior<TRequest, TResponse>` | Scoped |
 | `IDomainEventDispatcher` | `DomainEventDispatcher` | Scoped |
 | `IRequestHandler<TRequest, TResponse>` | `assemblies` にある実装 | Scoped |
 | `IBeforeCommitDomainEventHandler<TEvent>`、`IAfterCommitDomainEventHandler<TEvent>` | `assemblies` にある実装（同じイベントに複数登録できる） | Scoped |

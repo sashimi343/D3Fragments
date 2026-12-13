@@ -50,4 +50,21 @@ public class DomainExceptionTests
         Assert.Equal("email is duplicated", withInner.Message);
         Assert.Same(inner, withInner.InnerException);
     }
+
+    // メッセージは書式指定文字列として解釈しない
+    [Fact]
+    public void ConcurrencyConflictOccurredException_メッセージをそのまま持つConflictOccurredExceptionである()
+    {
+        var inner = new InvalidOperationException();
+
+        var exception = new ConcurrencyConflictOccurredException("{0} conflicted");
+        var withInner = new ConcurrencyConflictOccurredException("{0} conflicted", inner);
+
+        Assert.IsAssignableFrom<ConflictOccurredException>(exception);
+        Assert.Equal(ErrorType.Conflict, exception.ErrorType);
+        Assert.Equal("{0} conflicted", exception.Message);
+        Assert.Equal(ErrorType.Conflict, withInner.ErrorType);
+        Assert.Equal("{0} conflicted", withInner.Message);
+        Assert.Same(inner, withInner.InnerException);
+    }
 }

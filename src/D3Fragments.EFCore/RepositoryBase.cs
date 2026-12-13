@@ -83,8 +83,8 @@ public abstract class RepositoryBase<TContext, TAggregate, TId>(TContext dbConte
     ///     <para xml:lang="ja"><c>ExecuteUpdateAsync</c>・<c>ExecuteDeleteAsync</c>・<c>Database.ExecuteSqlAsync</c>など、データベースに即時に実行される操作を実行する。操作の前に、追跡中の未保存の変更を保存する（トランザクションはCommitしない）。</para>
     /// </summary>
     /// <remarks>
-    ///     <para xml:lang="en">The pending changes are saved in the same way as the Unit of Work saves them: <c>UpdatedAt</c> and <c>Version</c> are updated, and optimistic concurrency conflicts are converted to <see cref="ConflictOccurredException"/>. Before-commit domain event handlers are not called by this save; they are called when the Unit of Work saves at the end of the command. If the command fails, the saved changes are rolled back with the transaction.</para>
-    ///     <para xml:lang="ja">未保存の変更は、Unit of Workと同じく<c>UpdatedAt</c>・<c>Version</c>を更新して保存し、楽観ロックの競合は<see cref="ConflictOccurredException"/>に変換する。この保存ではCommit前のドメインイベントハンドラーは呼ばれず、Commandの終了時にUnit of Workが保存するときに呼ばれる。Commandが失敗した場合、保存した変更はトランザクションとともにロールバックされる。</para>
+    ///     <para xml:lang="en">The pending changes are saved in the same way as the Unit of Work saves them: <c>UpdatedAt</c> and <c>Version</c> are updated, and optimistic concurrency conflicts are converted to <see cref="ConcurrencyConflictOccurredException"/>. Before-commit domain event handlers are not called by this save; they are called when the Unit of Work saves at the end of the command. If the command fails, the saved changes are rolled back with the transaction, except when the command is an <see cref="D3Fragments.Application.ISaveChangesOnFailure"/> and the save after the handler throws a <see cref="DomainException"/> succeeds; in that case they are committed.</para>
+    ///     <para xml:lang="ja">未保存の変更は、Unit of Workと同じく<c>UpdatedAt</c>・<c>Version</c>を更新して保存し、楽観ロックの競合は<see cref="ConcurrencyConflictOccurredException"/>に変換する。この保存ではCommit前のドメインイベントハンドラーは呼ばれず、Commandの終了時にUnit of Workが保存するときに呼ばれる。Commandが失敗した場合、保存した変更はトランザクションとともにロールバックされる。ただし<see cref="D3Fragments.Application.ISaveChangesOnFailure"/>のCommandで、Handlerが<see cref="DomainException"/>をスローした後の保存が成功した場合はCommitされる。</para>
     ///     <para xml:lang="en">The operation is not reflected in tracked entities. An <c>ExecuteUpdate</c> on an aggregate table does not update <c>UpdatedAt</c> or <c>Version</c>; set them in the operation if needed.</para>
     ///     <para xml:lang="ja">操作の結果は、追跡中のエンティティには反映されない。集約のテーブルに対する<c>ExecuteUpdate</c>では<c>UpdatedAt</c>・<c>Version</c>は更新されないため、必要であれば操作の中で設定すること。</para>
     /// </remarks>
@@ -112,7 +112,7 @@ public abstract class RepositoryBase<TContext, TAggregate, TId>(TContext dbConte
     ///     <para xml:lang="en">Thrown when no transaction has been started on <see cref="DbContext"/>. Make the command implement <c>ITransactionalCommand</c>.</para>
     ///     <para xml:lang="ja"><see cref="DbContext"/>でトランザクションが開始されていない場合にスローされる。Commandに<c>ITransactionalCommand</c>を実装すること。</para>
     /// </exception>
-    /// <exception cref="ConflictOccurredException">
+    /// <exception cref="ConcurrencyConflictOccurredException">
     ///     <para xml:lang="en">Thrown when saving the pending changes causes an optimistic concurrency conflict.</para>
     ///     <para xml:lang="ja">未保存の変更の保存で楽観ロックの競合が発生した場合にスローされる。</para>
     /// </exception>

@@ -48,7 +48,7 @@ Which operations keep the session and which ones sign out other sessions is up t
 Compared with `AddEntityFrameworkStores`, the following points differ.
 
 - Duplicate user names: `UserManager<TUser>` checks for duplicates against saved users. Duplicates among users created in the same unit of saving cannot be detected; they cause a `DbUpdateException` from the database unique index on save. `DbUpdateException` is not a `DomainException`, so it is not converted into an error response.
-- Concurrency conflicts: a conflict on the user's `ConcurrencyStamp` is reported by the Unit of Work as a `ConflictOccurredException`, not as an `IdentityResult` (`ConcurrencyFailure`).
+- Concurrency conflicts: a conflict on the user's `ConcurrencyStamp` is reported by the Unit of Work as a `ConcurrencyConflictOccurredException`, not as an `IdentityResult` (`ConcurrencyFailure`). To retry on concurrent updates to the same account (such as the count of failed sign-in attempts), add `IRetryOnConflict` to the Command (see [Retrying on conflict](../04-application/02-pipeline-and-transactions.md#retrying-on-conflict)).
 
 ## Identity behavior
 
