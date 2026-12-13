@@ -59,4 +59,14 @@ public sealed class D3FragmentsApplicationOptions
     ///     <para xml:lang="ja">イベントID。既定値は<c>1003</c>（<c>ConflictRetried</c>）。</para>
     /// </value>
     public EventId ConflictRetriedEventId { get; set; } = new(1003, "ConflictRetried");
+
+    /// <summary>
+    ///     <para xml:lang="en">Gets or sets the event ID of the error log written when a compensation registered through <see cref="CompensationScope"/> throws an exception.</para>
+    ///     <para xml:lang="ja"><see cref="CompensationScope"/>で登録した補償処理が例外をスローした場合に出力するエラーログのイベントIDを取得または設定する。</para>
+    /// </summary>
+    /// <value>
+    ///     <para xml:lang="en">The event ID. The default is <c>1004</c> (<c>CompensationFailed</c>).</para>
+    ///     <para xml:lang="ja">イベントID。既定値は<c>1004</c>（<c>CompensationFailed</c>）。</para>
+    /// </value>
+    public EventId CompensationFailedEventId { get; set; } = new(1004, "CompensationFailed");
 }

@@ -97,11 +97,12 @@ public sealed class PlaceOrderHandlerTests(AppDbFixture fixture) : AppDbTestBase
 ```
 
 - Always create repositories by passing `DbContext`. Other `DbContext` instances cannot see the data inside the transaction.
-- `ExecuteAsync` runs the handler through the same `RetryOnConflictBehavior`, `TransactionBehavior` and `UnitOfWorkBehavior` as in production, and returns the handler's response. Pipeline behaviors defined in the application are not applied.
+- `ExecuteAsync` runs the handler through the same `RetryOnConflictBehavior`, `CompensationBehavior`, `TransactionBehavior` and `UnitOfWorkBehavior` as in production, and returns the handler's response. Pipeline behaviors defined in the application are not applied.
 - The changes of a Command are saved when the handler succeeds, and discarded when it throws an exception (except for a `DomainException` of an `ISaveChangesOnFailure`). An `IRetryOnConflict` is retried up to the default number of times on a conflict on save. For an `ITransactionalCommand`, data written to the database during the handler (such as by `ExecuteImmediateAsync`) is also rolled back to the state before the execution. In both cases, the change tracker is cleared after the execution.
 - The raised domain events are recorded in `DispatchedEvents`.
 - A new transaction cannot be started inside the test transaction, so an `ITransactionalCommand` is executed after creating a savepoint, and is rolled back to the savepoint when it fails (unless it is an `ISaveChangesOnFailure` and the save after a `DomainException` succeeds). SQL Server's MARS (Multiple Active Result Sets) cannot be used together with savepoints, so do not enable MARS on the test connection.
 - If a handler needs `IUnitOfWork`, pass the base class's `UnitOfWork` property.
+- If a handler needs `CompensationScope`, pass the base class's `Compensation` property. When the Command fails, the registered compensations are invoked as in production. By replacing the external API with a fake, you can verify that the compensations are invoked.
 - To verify the saved state in detail, retrieve it again through a repository. After `ExecuteAsync`, the change tracker has been cleared, so the data is read from the database.
 
 ### Testing failures

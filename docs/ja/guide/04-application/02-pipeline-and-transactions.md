@@ -5,17 +5,19 @@ Pipeline Behavior は、変更の保存やトランザクションなど、す�
 
 ## 標準の Pipeline Behavior
 
-`AddD3FragmentsApplication` は、次の3つの Pipeline Behavior を登録します。
+`AddD3FragmentsApplication` は、次の4つの Pipeline Behavior を登録します。
 
 | Behavior | `Order` | 処理 |
 |---|---:|---|
 | `RetryOnConflictBehavior` | 100 | `IRetryOnConflict` の Command について、保存時に競合したらやり直す |
+| `CompensationBehavior` | 150 | Command が失敗したら、`CompensationScope` で登録した補償処理を登録の逆順に呼び出す |
 | `TransactionBehavior` | 200 | `ITransactionalCommand` の Command について、Handler の実行全体を明示的な DB トランザクションで囲む |
 | `UnitOfWorkBehavior` | 300 | Query 以外のリクエストについて、Handler が正常に終わったら変更を保存する。例外がスローされたら変更を破棄する（`ISaveChangesOnFailure` の場合を除く） |
 
 `Order` が小さい Behavior ほど外側で動きます。
 そのため、`TransactionBehavior` を使う Command では、`UnitOfWorkBehavior` の保存もトランザクションに含まれます。
 `RetryOnConflictBehavior` はトランザクションの外側で動くため、トランザクションごとやり直せます。
+`CompensationBehavior` はトランザクションの外側で動くため、Commit の失敗でも補償処理を呼び出せます。また、`RetryOnConflictBehavior` の内側で動くため、やり直す前に補償処理を呼び出せます。
 
 ## 変更の保存
 
@@ -106,7 +108,8 @@ public sealed record AddPointsCommand(UuidV7 MemberId, int Points)
 > [!WARNING]
 > やり直すと、Handler と Commit 前のドメインイベントハンドラも、もう一度実行されます。
 > Handler が外部 API（メールの送信、決済など）を呼ぶ Command に `IRetryOnConflict` を追加すると、やり直すたびに外部 API も呼ばれます。
-> データベースの外に影響する処理は、Commit 後のドメインイベントハンドラで行ってください。Commit 後のハンドラは Commit に成功した1回だけ呼ばれます。
+> 外部 API の呼び出しは、[外部の副作用を補償する](#外部の副作用を補償する) の方法で補償処理と組にして、失敗した試行での更新を取り消してください。
+> Commit に成功したときだけ行えばよい処理（メールの送信など）は、Commit 後のドメインイベントハンドラで行ってください。Commit 後のハンドラは Commit に成功した1回だけ呼ばれます。
 
 Handler のインスタンスと Scoped のサービスは、やり直しても同じものが使われます。
 Handler やサービスがフィールドに状態を持つ場合は、前の実行での状態が残ったままやり直します。
@@ -126,6 +129,80 @@ builder.Services.AddD3FragmentsApplication(
     [typeof(AddPointsCommand).Assembly],
     options => options.MaxConflictRetryCount = 5);
 ```
+
+## 外部の副作用を補償する
+
+Handler が外部 API（決済サービスなど）を更新した後で、Command が失敗することがあります。
+DB の変更はロールバックで元に戻りますが、外部 API の更新は戻りません。
+このような外部 API の呼び出しは、`CompensationScope` の `StepAsync` を使って、更新を取り消す処理（補償処理）と組にして実行します。
+
+```csharp
+public sealed record ChangePlanCommand(UuidV7 SubscriptionId, string Plan)
+    : ICommand, ITransactionalCommand;
+
+public sealed class ChangePlanCommandHandler(
+    ISubscriptionRepository subscriptions,
+    IPaymentGateway paymentGateway,
+    CompensationScope compensation)
+    : IRequestHandler<ChangePlanCommand>
+{
+    public async Task HandleAsync(ChangePlanCommand request, CancellationToken cancellationToken)
+    {
+        Subscription subscription = await subscriptions.FindOrThrowAsync(request.SubscriptionId, cancellationToken);
+
+        // 決済サービスのプランを変更する。Command が失敗したら、変更前のプランに戻す
+        await compensation.StepAsync(
+            ct => paymentGateway.ChangePlanAsync(subscription.ExternalId, request.Plan, ct),
+            (previous, ct) => paymentGateway.ChangePlanAsync(subscription.ExternalId, previous, ct),
+            cancellationToken);
+
+        subscription.ChangePlan(request.Plan);
+    }
+}
+```
+
+`CompensationScope` は `AddD3FragmentsApplication` が Scoped で登録するため、Handler のコンストラクタで受け取れます。
+`StepAsync` は次のように動きます。
+
+- 第1引数のステップを実行し、成功したら第2引数の補償処理を登録します。戻り値はステップの結果です
+- 補償処理はステップの結果（外部 API で作成したデータの ID など）を受け取ります
+- ステップが例外をスローした場合は、補償処理を登録しません
+- ステップが結果を返さない場合は、補償処理も結果を受け取らないオーバーロードを使います
+- `IRequestExecutor` によるリクエストの実行の外で呼び出すと、ステップを実行せずに `InvalidOperationException` をスローします
+
+登録した補償処理は、`CompensationBehavior` が次のように呼び出します。
+
+- Handler の例外、保存の失敗、Commit の失敗のどれかで Command が失敗すると、補償処理を登録の逆順に呼び出してから、元の例外をそのまま再スローします
+- Command が成功した場合は呼び出しません。Commit 後のドメインイベントハンドラが失敗した場合も呼び出しません
+- 補償処理には `CancellationToken.None` を渡します。呼び出し元がキャンセルしても、補償は中断されません
+- 補償処理が例外をスローした場合は、エラーログを出力して残りの補償処理を続けます。呼び出し元には元の例外が伝わります
+- `IRetryOnConflict` の Command では、やり直す前に、失敗した試行で登録した補償処理を呼び出します。やり直した試行では、ステップがもう一度実行されます
+- `IIsolatedRequestExecutor` で実行した Command で登録した補償処理は、その Command が失敗したときだけ呼び出します。呼び出し元の Command が失敗しても呼び出しません。内側の Command は別のトランザクションで Commit 済みのためです
+
+`ISaveChangesOnFailure` の Command で、`DomainException` の後の保存（Commit）が成功した場合は、補償処理を呼び出しません。変更が Commit 済みのためです。
+失敗を DB に記録しつつ、外部 API の更新は取り消したい場合は、`ISaveChangesOnFailure` の代わりに `ICompensateOnSavedFailure` を追加します。
+`ICompensateOnSavedFailure` は `ISaveChangesOnFailure` を継承しているため、変更は `ISaveChangesOnFailure` と同じように保存されます。
+
+```csharp
+public sealed record ChargeCommand(UuidV7 OrderId)
+    : ICommand, ITransactionalCommand, ICompensateOnSavedFailure;
+```
+
+> [!WARNING]
+> 補償処理はメモリ上にだけ保持します。次の場合は補償されず、外部 API の更新が残ります。
+>
+> - 補償処理自体が失敗した場合
+> - 補償処理を呼び出す前に、プロセスが異常終了した場合
+> - 外部 API が更新を終えた後で、ステップが例外をスローした場合（応答のタイムアウトなど）。補償処理は登録されません。`IRetryOnConflict` でやり直すと、外部 API が二重に更新されることもあります
+>
+> 外部 API が冪等キー（同じ要求を二重に処理しないためのキー）に対応していれば、それを使ってください。
+> このような不整合を後から検知する必要がある場合は、[別のスコープで Command を実行する](#別のスコープで-command-を実行する) の方法で、外部 API を呼ぶ前に試行記録を確定させてください。
+
+補償処理の失敗を出力するログのイベント ID は、`D3FragmentsApplicationOptions` で変えられます。
+
+| プロパティ | 既定値 | 内容 |
+|---|---|---|
+| `CompensationFailedEventId` | 1004 | 補償処理が例外をスローしたときに出力するエラーログのイベント ID |
 
 ## 別のスコープで Command を実行する
 
@@ -166,6 +243,7 @@ public sealed class ChangePlanCommandHandler(
 
 この例では、本体の保存や Commit が失敗すると、試行記録は未完了のまま残ります。
 未完了のまま残った試行記録を検知すれば、外部 API と DB の不整合に気付けます。
+外部 API の更新を取り消すだけなら、[外部の副作用を補償する](#外部の副作用を補償する) の方法で足ります。試行記録は、補償できなかった不整合に気付くために使います。
 
 別のスコープで実行するときは、次の点に注意してください。
 
@@ -217,9 +295,12 @@ builder.Services.AddScoped(typeof(IPipelineBehavior<,>), typeof(LoggingBehavior<
 - <xref:D3Fragments.Application.UnitOfWorkBehavior`2>
 - <xref:D3Fragments.Application.TransactionBehavior`2>
 - <xref:D3Fragments.Application.RetryOnConflictBehavior`2>
+- <xref:D3Fragments.Application.CompensationBehavior`2>
+- @D3Fragments.Application.CompensationScope
 - @D3Fragments.Application.ITransactionalCommand
 - @D3Fragments.Application.ISaveChangesOnFailure
 - @D3Fragments.Application.IRetryOnConflict
+- @D3Fragments.Application.ICompensateOnSavedFailure
 - @D3Fragments.ConcurrencyConflictOccurredException
 - @D3Fragments.Application.D3FragmentsApplicationOptions
 - @D3Fragments.Application.IBaseCommand

@@ -27,8 +27,8 @@ public interface IDomainEventDispatchStrategy
     Task PrepareAsync(DbContext dbContext, IReadOnlyList<IDomainEvent> events, CancellationToken cancellationToken);
 
     /// <summary>
-    ///     <para xml:lang="en">Called after the Unit of Work's transaction has committed successfully.</para>
-    ///     <para xml:lang="ja">Unit of WorkがDBトランザクションのCommitに成功した後に呼ばれる。</para>
+    ///     <para xml:lang="en">Called after the Unit of Work's transaction has committed successfully. Do not let an exception propagate from this method: the changes have already been committed, but the exception propagates to the caller of the command as a failure, and <see cref="D3Fragments.Application.CompensationBehavior{TRequest, TResponse}"/> invokes the compensations of the command.</para>
+    ///     <para xml:lang="ja">Unit of WorkがDBトランザクションのCommitに成功した後に呼ばれる。このメソッドから例外を伝播させないこと。変更はCommit済みだが、例外は失敗としてCommandの呼び出し元へ伝播し、<see cref="D3Fragments.Application.CompensationBehavior{TRequest, TResponse}"/>がCommandの補償処理を呼び出すため。</para>
     /// </summary>
     /// <param name="events">
     ///     <para xml:lang="en">The domain events raised in this unit of work.</para>
