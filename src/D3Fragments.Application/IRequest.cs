@@ -21,8 +21,8 @@ public interface IBaseCommand
 }
 
 /// <summary>
-///     <para xml:lang="en">A command that returns <typeparamref name="TResponse"/> on success. Success/failure is not expressed via the response's type; a handler indicates failure by throwing (typically <see cref="DomainException"/>), and pipeline behaviors (<see cref="UnitOfWorkBehavior{TRequest, TResponse}"/>, <see cref="TransactionBehavior{TRequest, TResponse}"/>) decide whether to commit based solely on whether an exception propagated.</para>
-///     <para xml:lang="ja">成功時に<typeparamref name="TResponse"/>を返すCommand。成功・失敗は応答の型では表現しない。Handlerは失敗を例外（通常は<see cref="DomainException"/>）のスローで表現し、Pipeline Behavior（<see cref="UnitOfWorkBehavior{TRequest, TResponse}"/>、<see cref="TransactionBehavior{TRequest, TResponse}"/>）は例外が伝播したかどうかだけでCommit/Rollbackを判断する。</para>
+///     <para xml:lang="en">A command that returns <typeparamref name="TResponse"/> on success. Success/failure is not expressed via the response's type; a handler indicates failure by throwing (typically <see cref="DomainException"/>), and pipeline behaviors (<see cref="UnitOfWorkBehavior{TRequest, TResponse}"/>, <see cref="TransactionBehavior{TRequest, TResponse}"/>) decide whether to commit based solely on whether an exception propagated. The only exception is a command marked with <see cref="ISaveChangesOnFailure"/>, whose changes are saved (and committed) even when the handler throws a <see cref="DomainException"/>.</para>
+///     <para xml:lang="ja">成功時に<typeparamref name="TResponse"/>を返すCommand。成功・失敗は応答の型では表現しない。Handlerは失敗を例外（通常は<see cref="DomainException"/>）のスローで表現し、Pipeline Behavior（<see cref="UnitOfWorkBehavior{TRequest, TResponse}"/>、<see cref="TransactionBehavior{TRequest, TResponse}"/>）は例外が伝播したかどうかだけでCommit/Rollbackを判断する。唯一の例外は<see cref="ISaveChangesOnFailure"/>を指定したCommandで、Handlerが<see cref="DomainException"/>をスローしても変更を保存（Commit）する。</para>
 /// </summary>
 /// <typeparam name="TResponse">
 ///     <para xml:lang="en">The type of the response produced on success.</para>

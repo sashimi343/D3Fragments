@@ -100,7 +100,7 @@ public sealed class PlaceOrderHandlerTests(AppDbFixture fixture) : AppDbTestBase
 - `ExecuteAsync` は、本番と同じ `RetryOnConflictBehavior`・`TransactionBehavior`・`UnitOfWorkBehavior` を通して Handler を実行し、Handler の応答を返します。アプリケーションで定義した Pipeline Behavior は適用しません。
 - Command の変更は、Handler が成功すると保存され、例外をスローすると破棄されます（`ISaveChangesOnFailure` の `DomainException` を除く）。`IRetryOnConflict` は、保存時に競合すると既定の回数までやり直します。`ITransactionalCommand` の場合は、Handler の途中で DB に書き込んだ内容（`ExecuteImmediateAsync` など）も実行前の状態に戻ります。どちらの場合も、実行後に変更追跡をクリアします。
 - 発行されたドメインイベントは `DispatchedEvents` に記録されます。
-- テストのトランザクションの中では新しいトランザクションを開始できないため、`ITransactionalCommand` はセーブポイントを作ってから実行し、失敗したらセーブポイントまで戻します。SQL Server の MARS（Multiple Active Result Sets）はセーブポイントと併用できないため、テストの接続では MARS を有効にしないでください。
+- テストのトランザクションの中では新しいトランザクションを開始できないため、`ITransactionalCommand` はセーブポイントを作ってから実行し、失敗したらセーブポイントまで戻します（`ISaveChangesOnFailure` で `DomainException` の後の保存が成功した場合は戻しません）。SQL Server の MARS（Multiple Active Result Sets）はセーブポイントと併用できないため、テストの接続では MARS を有効にしないでください。
 - Handler が `IUnitOfWork` を必要とする場合は、基底クラスの `UnitOfWork` プロパティを渡します。
 - 保存後の状態を詳しく検証したい場合は、リポジトリで取得し直します。`ExecuteAsync` の後は変更追跡がクリアされているため、DB から読み込まれます。
 

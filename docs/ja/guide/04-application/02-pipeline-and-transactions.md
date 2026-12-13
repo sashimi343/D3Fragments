@@ -44,7 +44,7 @@ public sealed record ReserveSeatCommand(UuidV7 SeatId, UuidV7 MemberId)
 ```
 
 `TransactionBehavior` は、Pipeline の残りの処理を `IUnitOfWork.ExecuteInTransactionAsync` の中で実行します。
-例外がスローされなければ Commit し、スローされれば Rollback します。
+例外がスローされなければ Commit し、スローされれば Rollback します。ただし `ISaveChangesOnFailure` の Command で、`DomainException` の後の保存が成功した場合は Commit します（[失敗しても変更を保存する](#失敗しても変更を保存する)）。
 保存と同じく、Commit も呼び出し元のキャンセルでは中断されません。
 
 リポジトリの `ExecuteImmediateAsync`（`ExecuteUpdate`・`ExecuteDelete`・`ExecuteSql*` などの即時の操作）を使う Command にも、`ITransactionalCommand` が必要です（[即時の操作を実行する](../05-efcore/02-repositories.md#即時の操作を実行する)）。

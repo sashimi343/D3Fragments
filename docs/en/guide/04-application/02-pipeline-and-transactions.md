@@ -44,7 +44,7 @@ public sealed record ReserveSeatCommand(UuidV7 SeatId, UuidV7 MemberId)
 ```
 
 `TransactionBehavior` runs the rest of the pipeline inside `IUnitOfWork.ExecuteInTransactionAsync`.
-If no exception is thrown, it commits; if one is thrown, it rolls back.
+If no exception is thrown, it commits; if one is thrown, it rolls back. However, for an `ISaveChangesOnFailure` Command, it commits when the save after a `DomainException` succeeds (see [Saving changes even on failure](#saving-changes-even-on-failure)).
 As with the save, the commit is not interrupted by the caller's cancellation.
 
 Commands that use a repository's `ExecuteImmediateAsync` (immediate operations such as `ExecuteUpdate`, `ExecuteDelete`, and `ExecuteSql*`) also need `ITransactionalCommand` ([Executing immediate operations](../05-efcore/02-repositories.md#executing-immediate-operations)).
