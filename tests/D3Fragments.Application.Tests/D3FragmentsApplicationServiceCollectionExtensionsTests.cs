@@ -99,7 +99,7 @@ public class D3FragmentsApplicationServiceCollectionExtensionsTests
         var behaviorTypes = scope.ServiceProvider.GetServices<IPipelineBehavior<PingQuery, string>>().Select(x => x.GetType());
 
         Assert.Equal(
-            [typeof(RetryOnConflictBehavior<PingQuery, string>), typeof(TransactionBehavior<PingQuery, string>), typeof(UnitOfWorkBehavior<PingQuery, string>)],
+            [typeof(RetryOnConflictBehavior<PingQuery, string>), typeof(CompensationBehavior<PingQuery, string>), typeof(TransactionBehavior<PingQuery, string>), typeof(UnitOfWorkBehavior<PingQuery, string>)],
             behaviorTypes);
     }
 

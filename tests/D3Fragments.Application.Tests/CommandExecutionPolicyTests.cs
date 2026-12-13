@@ -14,6 +14,9 @@ internal sealed class RecordingUnitOfWork : IUnitOfWork
     // 保存の中で実行する処理（Commit前のハンドラーから別スコープのCommandを実行する場合を再現する）
     public Func<Task>? OnSave { get; set; }
 
+    // Commitでスローする例外
+    public Exception? CommitFailure { get; set; }
+
     private int _saveCount;
 
     public async Task<int> SaveChangesAsync(CancellationToken cancellationToken)
@@ -35,6 +38,11 @@ internal sealed class RecordingUnitOfWork : IUnitOfWork
         try
         {
             var response = await action(cancellationToken);
+            if (CommitFailure is not null)
+            {
+                throw CommitFailure;
+            }
+
             Calls.Add("Commit");
             return response;
         }

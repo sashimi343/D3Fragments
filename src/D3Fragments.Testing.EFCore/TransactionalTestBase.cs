@@ -80,6 +80,12 @@ public abstract class TransactionalTestBase<TDbContext, TFixture> : IAsyncLifeti
     protected IUnitOfWork UnitOfWork { get; }
 
     /// <summary>
+    ///     <para xml:lang="en">Gets the <see cref="CompensationScope"/> used by the requests executed through <c>ExecuteAsync</c> and <c>TryExecuteAsync</c>. Pass it to the handler under test, so that a test can verify that the compensations of the handler are invoked when the request fails.</para>
+    ///     <para xml:lang="ja"><c>ExecuteAsync</c>・<c>TryExecuteAsync</c>で実行するリクエストが使う<see cref="CompensationScope"/>を取得する。テスト対象のHandlerに渡すことで、リクエストが失敗した場合にHandlerの補償処理が呼び出されることを検証できる。</para>
+    /// </summary>
+    protected CompensationScope Compensation { get; } = new();
+
+    /// <summary>
     ///     <para xml:lang="en">Gets the domain events that <see cref="UnitOfWork"/> saved and dispatched to the after-commit handlers, in dispatch order. Domain event handlers are not invoked.</para>
     ///     <para xml:lang="ja"><see cref="UnitOfWork"/>が保存し、Commit後のハンドラーへディスパッチしたドメインイベントを、ディスパッチ順に取得する。ドメインイベントハンドラーは呼び出さない。</para>
     /// </summary>
@@ -140,8 +146,8 @@ public abstract class TransactionalTestBase<TDbContext, TFixture> : IAsyncLifeti
     ///     <para xml:lang="ja">D3FragmentsのPipeline Behaviorを通してHandlerを実行し、ChangeTrackerをクリアする。</para>
     /// </summary>
     /// <remarks>
-    ///     <para xml:lang="en">This method applies <see cref="RetryOnConflictBehavior{TRequest, TResponse}"/>, <see cref="TransactionBehavior{TRequest, TResponse}"/> and <see cref="UnitOfWorkBehavior{TRequest, TResponse}"/> with <see cref="UnitOfWork"/> and the default <see cref="D3FragmentsApplicationOptions"/>. Pipeline behaviors defined by the application are not applied. Changes of a command are saved when the handler succeeds, and discarded when the handler throws an exception (except a <see cref="DomainException"/> of an <see cref="ISaveChangesOnFailure"/>). For an <see cref="ITransactionalCommand"/>, the database is also rolled back to the state before the execution. An <see cref="IRetryOnConflict"/> is executed again on a concurrency conflict. Domain events are dispatched when saving, and they can be verified with <see cref="DispatchedEvents"/>.</para>
-    ///     <para xml:lang="ja">このメソッドは<see cref="UnitOfWork"/>と既定の<see cref="D3FragmentsApplicationOptions"/>を使う<see cref="RetryOnConflictBehavior{TRequest, TResponse}"/>、<see cref="TransactionBehavior{TRequest, TResponse}"/>、<see cref="UnitOfWorkBehavior{TRequest, TResponse}"/>を適用する。アプリケーションが定義したPipeline Behaviorは適用しない。コマンドの変更はHandlerが成功した場合に保存され、Handlerが例外をスローした場合は破棄される（<see cref="ISaveChangesOnFailure"/>の<see cref="DomainException"/>を除く）。<see cref="ITransactionalCommand"/>の場合は、データベースも実行前の状態にロールバックされる。<see cref="IRetryOnConflict"/>は競合時にやり直す。ドメインイベントは保存時に発火し、<see cref="DispatchedEvents"/>で検証できる。</para>
+    ///     <para xml:lang="en">This method applies <see cref="RetryOnConflictBehavior{TRequest, TResponse}"/>, <see cref="CompensationBehavior{TRequest, TResponse}"/>, <see cref="TransactionBehavior{TRequest, TResponse}"/> and <see cref="UnitOfWorkBehavior{TRequest, TResponse}"/> with <see cref="UnitOfWork"/>, <see cref="Compensation"/> and the default <see cref="D3FragmentsApplicationOptions"/>. Pipeline behaviors defined by the application are not applied. Changes of a command are saved when the handler succeeds, and discarded when the handler throws an exception (except a <see cref="DomainException"/> of an <see cref="ISaveChangesOnFailure"/>). For an <see cref="ITransactionalCommand"/>, the database is also rolled back to the state before the execution. An <see cref="IRetryOnConflict"/> is executed again on a concurrency conflict. When the request fails, the compensations registered through <see cref="Compensation"/> are invoked. Domain events are dispatched when saving, and they can be verified with <see cref="DispatchedEvents"/>.</para>
+    ///     <para xml:lang="ja">このメソッドは<see cref="UnitOfWork"/>、<see cref="Compensation"/>、既定の<see cref="D3FragmentsApplicationOptions"/>を使う<see cref="RetryOnConflictBehavior{TRequest, TResponse}"/>、<see cref="CompensationBehavior{TRequest, TResponse}"/>、<see cref="TransactionBehavior{TRequest, TResponse}"/>、<see cref="UnitOfWorkBehavior{TRequest, TResponse}"/>を適用する。アプリケーションが定義したPipeline Behaviorは適用しない。コマンドの変更はHandlerが成功した場合に保存され、Handlerが例外をスローした場合は破棄される（<see cref="ISaveChangesOnFailure"/>の<see cref="DomainException"/>を除く）。<see cref="ITransactionalCommand"/>の場合は、データベースも実行前の状態にロールバックされる。<see cref="IRetryOnConflict"/>は競合時にやり直す。リクエストが失敗した場合は、<see cref="Compensation"/>で登録した補償処理が呼び出される。ドメインイベントは保存時に発火し、<see cref="DispatchedEvents"/>で検証できる。</para>
     /// </remarks>
     /// <typeparam name="TRequest">
     ///     <para xml:lang="en">The type of the request.</para>
@@ -171,7 +177,7 @@ public abstract class TransactionalTestBase<TDbContext, TFixture> : IAsyncLifeti
         where TRequest : IRequest<TResponse>
     {
         ArgumentNullException.ThrowIfNull(handler);
-        var executor = new RequestExecutor<TRequest, TResponse>(handler, CreateBehaviors<TRequest, TResponse>(UnitOfWork));
+        var executor = new RequestExecutor<TRequest, TResponse>(handler, CreateBehaviors<TRequest, TResponse>(UnitOfWork, Compensation));
         try
         {
             return await executor.ExecuteAsync(request, TestContext.Current.CancellationToken).ConfigureAwait(false);
@@ -319,7 +325,7 @@ public abstract class TransactionalTestBase<TDbContext, TFixture> : IAsyncLifeti
     }
 
     // 本番のAddD3FragmentsApplicationが登録するPipeline Behaviorと同じものを並べる（一致はテストで検証する）
-    internal static IPipelineBehavior<TRequest, TResponse>[] CreateBehaviors<TRequest, TResponse>(IUnitOfWork unitOfWork)
+    internal static IPipelineBehavior<TRequest, TResponse>[] CreateBehaviors<TRequest, TResponse>(IUnitOfWork unitOfWork, CompensationScope compensationScope)
         where TRequest : IRequest<TResponse>
         =>
         [
@@ -327,6 +333,11 @@ public abstract class TransactionalTestBase<TDbContext, TFixture> : IAsyncLifeti
                 unitOfWork,
                 Options.Create(new D3FragmentsApplicationOptions()),
                 NullLogger<RetryOnConflictBehavior<TRequest, TResponse>>.Instance),
+            new CompensationBehavior<TRequest, TResponse>(
+                compensationScope,
+                unitOfWork,
+                Options.Create(new D3FragmentsApplicationOptions()),
+                NullLogger<CompensationBehavior<TRequest, TResponse>>.Instance),
             new TransactionBehavior<TRequest, TResponse>(unitOfWork),
             new UnitOfWorkBehavior<TRequest, TResponse>(unitOfWork),
         ];

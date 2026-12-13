@@ -65,6 +65,30 @@ public sealed class PlaceOrderHandler(OrderRepository repository) : IRequestHand
     }
 }
 
+// 外部のステップを補償と組にして実行し、集約を追加してから、指定があれば失敗するCommand
+public sealed record PlaceOrderWithStepCommand(string Name) : ICommand, ITransactionalCommand;
+
+public sealed class PlaceOrderWithStepHandler(OrderRepository repository, CompensationScope compensation, Exception? exception = null)
+    : IRequestHandler<PlaceOrderWithStepCommand>
+{
+    public List<string> Compensated { get; } = [];
+
+    public async Task HandleAsync(PlaceOrderWithStepCommand request, CancellationToken cancellationToken)
+    {
+        await compensation.StepAsync(_ => Task.FromResult($"receipt-{request.Name}"), (id, _) =>
+        {
+            Compensated.Add(id);
+            return Task.CompletedTask;
+        }, cancellationToken);
+        repository.Add(Order.Place(request.Name));
+        await repository.FlushAsync(cancellationToken);
+        if (exception is not null)
+        {
+            throw exception;
+        }
+    }
+}
+
 // 追加した集約を即時の操作でデータベースへ書き込んでから失敗するCommand
 public sealed record FailingTransactionalCommand(string Name) : ICommand, ITransactionalCommand;
 
@@ -369,6 +393,30 @@ public sealed class TransactionalTestBaseTests(PostgreSqlFixture fixture)
     }
 
     [Fact]
+    public async Task ExecuteAsync_失敗した場合はCompensationで登録した補償を呼び出し変更をロールバックする()
+    {
+        var name = TestData.Unique("compensated");
+        var handler = new PlaceOrderWithStepHandler(new OrderRepository(DbContext), Compensation, new InvalidOperationException());
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ExecuteAsync(handler, new PlaceOrderWithStepCommand(name)));
+
+        Assert.Equal([$"receipt-{name}"], handler.Compensated);
+        await AssertEntityNotExistsAsync<Order>(x => x.Name == name);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_成功した場合はCompensationで登録した補償を呼び出さない()
+    {
+        var name = TestData.Unique("committed");
+        var handler = new PlaceOrderWithStepHandler(new OrderRepository(DbContext), Compensation);
+
+        await ExecuteAsync(handler, new PlaceOrderWithStepCommand(name));
+
+        Assert.Empty(handler.Compensated);
+        await AssertEntityExistsAsync<Order>(x => x.Name == name);
+    }
+
+    [Fact]
     public async Task TryExecuteAsync_成功の場合はレスポンスを返す()
     {
         var name = TestData.Unique("command");
@@ -515,7 +563,7 @@ public sealed class TransactionalTestBaseTests(PostgreSqlFixture fixture)
             .Select(x => x.ImplementationType!)
             .ToHashSet();
 
-        var applied = CreateBehaviors<PlaceOrderCommand, UuidV7>(UnitOfWork)
+        var applied = CreateBehaviors<PlaceOrderCommand, UuidV7>(UnitOfWork, Compensation)
             .Select(x => x.GetType().GetGenericTypeDefinition())
             .ToHashSet();
 

@@ -5,17 +5,19 @@ Pipeline behaviors take care of processing common to all requests, such as savin
 
 ## Built-in pipeline behaviors
 
-`AddD3FragmentsApplication` registers the following three pipeline behaviors.
+`AddD3FragmentsApplication` registers the following four pipeline behaviors.
 
 | Behavior | `Order` | Processing |
 |---|---:|---|
 | `RetryOnConflictBehavior` | 100 | For Commands that implement `IRetryOnConflict`, executes them again when saving causes a conflict |
+| `CompensationBehavior` | 150 | When a Command fails, invokes the compensations registered through `CompensationScope` in reverse order of registration |
 | `TransactionBehavior` | 200 | For Commands that implement `ITransactionalCommand`, wraps the entire handler execution in an explicit database transaction |
 | `UnitOfWorkBehavior` | 300 | For requests other than Queries, saves the changes when the handler completes successfully. Discards the changes if an exception is thrown (except for `ISaveChangesOnFailure`) |
 
 Behaviors with a smaller `Order` run further out.
 Therefore, for a Command that uses `TransactionBehavior`, the save performed by `UnitOfWorkBehavior` is also included in the transaction.
 `RetryOnConflictBehavior` runs outside the transaction, so it can execute the whole transaction again.
+`CompensationBehavior` runs outside the transaction, so it can invoke compensations even when the commit fails. It also runs inside `RetryOnConflictBehavior`, so it can invoke compensations before a retry.
 
 ## Saving changes
 
@@ -106,7 +108,8 @@ A Command with `IRetryOnConflict` works as follows.
 > [!WARNING]
 > A retry also executes the handler and the before-commit domain event handlers again.
 > If you add `IRetryOnConflict` to a Command whose handler calls an external API (sending email, payment, and so on), the external API is called again on each retry.
-> Perform processing that affects anything outside the database in after-commit domain event handlers. After-commit handlers are called only once, after the commit succeeds.
+> Pair each external API call with a compensation as described in [Compensating external side effects](#compensating-external-side-effects), so that the updates made in a failed attempt are undone.
+> Perform processing that is needed only when the commit succeeds (such as sending email) in after-commit domain event handlers. After-commit handlers are called only once, after the commit succeeds.
 
 The same handler instance and scoped services are used across retries.
 If a handler or service holds state in its fields, the retry starts with the state left by the previous execution.
@@ -126,6 +129,78 @@ builder.Services.AddD3FragmentsApplication(
     [typeof(AddPointsCommand).Assembly],
     options => options.MaxConflictRetryCount = 5);
 ```
+
+## Compensating external side effects
+
+A Command can fail after its handler has updated an external API (such as a payment service).
+Changes to the database are undone by the rollback, but the update to the external API is not.
+Execute such an external API call with `StepAsync` of `CompensationScope`, paired with a process that undoes the update (a compensation).
+
+```csharp
+public sealed record ChangePlanCommand(UuidV7 SubscriptionId, string Plan)
+    : ICommand, ITransactionalCommand;
+
+public sealed class ChangePlanCommandHandler(
+    ISubscriptionRepository subscriptions,
+    IPaymentGateway paymentGateway,
+    CompensationScope compensation)
+    : IRequestHandler<ChangePlanCommand>
+{
+    public async Task HandleAsync(ChangePlanCommand request, CancellationToken cancellationToken)
+    {
+        Subscription subscription = await subscriptions.FindOrThrowAsync(request.SubscriptionId, cancellationToken);
+
+        // Change the plan at the payment service. If the Command fails, change it back to the previous plan
+        await compensation.StepAsync(
+            ct => paymentGateway.ChangePlanAsync(subscription.ExternalId, request.Plan, ct),
+            (previous, ct) => paymentGateway.ChangePlanAsync(subscription.ExternalId, previous, ct),
+            cancellationToken);
+
+        subscription.ChangePlan(request.Plan);
+    }
+}
+```
+
+`AddD3FragmentsApplication` registers `CompensationScope` as a scoped service, so a handler can receive it in its constructor.
+`StepAsync` works as follows:
+
+- It executes the step (the first argument) and, when the step succeeds, registers the compensation (the second argument). It returns the result of the step
+- The compensation receives the result of the step (such as the ID of the data created by the external API)
+- When the step throws an exception, the compensation is not registered
+- When the step returns no result, use the overload whose compensation also receives no result
+
+`CompensationBehavior` invokes the registered compensations as follows:
+
+- When the Command fails with an exception from the handler, a failure of the save, or a failure of the commit, it invokes the compensations in reverse order of registration, and then rethrows the original exception as is
+- When the Command succeeds, it does not invoke them. It does not invoke them when an after-commit domain event handler fails, either
+- It passes `CancellationToken.None` to the compensations. Compensation is not interrupted even if the caller cancels
+- When a compensation throws an exception, it writes an error log and continues with the remaining compensations. The caller receives the original exception
+- For an `IRetryOnConflict` Command, it invokes the compensations registered in the failed attempt before the retry. The retried attempt executes the steps again
+- The compensations registered in a Command executed through `IIsolatedRequestExecutor` are invoked only when that Command fails. They are not invoked when the calling Command fails, because the inner Command has already been committed in a separate transaction
+- The compensations registered in a before-commit domain event handler are invoked in the same way
+
+For an `ISaveChangesOnFailure` Command, when the save (commit) after a `DomainException` succeeds, the compensations are not invoked, because the changes have been committed.
+To record the failure in the database while undoing the update to the external API, add `ICompensateOnSavedFailure` instead of `ISaveChangesOnFailure`.
+`ICompensateOnSavedFailure` inherits `ISaveChangesOnFailure`, so the changes are saved in the same way as with `ISaveChangesOnFailure`.
+
+```csharp
+public sealed record ChargeCommand(UuidV7 OrderId)
+    : ICommand, ITransactionalCommand, ICompensateOnSavedFailure;
+```
+
+> [!WARNING]
+> The compensations are held only in memory. In the following cases, they are not invoked and the update to the external API remains:
+>
+> - When a compensation itself fails
+> - When the process terminates abnormally before the compensations are invoked
+>
+> If you need to detect such inconsistencies later, commit an attempt record before calling the external API, as described in [Executing a command in a separate scope](#executing-a-command-in-a-separate-scope).
+
+You can change the event ID of the log written when a compensation fails with `D3FragmentsApplicationOptions`.
+
+| Property | Default | Description |
+|---|---|---|
+| `CompensationFailedEventId` | 1004 | The event ID of the error log written when a compensation throws an exception |
 
 ## Executing a command in a separate scope
 
@@ -166,6 +241,7 @@ public sealed class ChangePlanCommandHandler(
 
 In this example, if saving or committing the main changes fails, the attempt record remains incomplete.
 By detecting attempt records that remain incomplete, you can notice inconsistencies between the external API and the database.
+If you only need to undo the update to the external API, [Compensating external side effects](#compensating-external-side-effects) is enough. Use attempt records to notice the inconsistencies that could not be compensated.
 
 When executing in a separate scope, note the following:
 
@@ -217,9 +293,12 @@ Only commands with no response implement `ICommand`, so a command with a respons
 - <xref:D3Fragments.Application.UnitOfWorkBehavior`2>
 - <xref:D3Fragments.Application.TransactionBehavior`2>
 - <xref:D3Fragments.Application.RetryOnConflictBehavior`2>
+- <xref:D3Fragments.Application.CompensationBehavior`2>
+- @D3Fragments.Application.CompensationScope
 - @D3Fragments.Application.ITransactionalCommand
 - @D3Fragments.Application.ISaveChangesOnFailure
 - @D3Fragments.Application.IRetryOnConflict
+- @D3Fragments.Application.ICompensateOnSavedFailure
 - @D3Fragments.ConcurrencyConflictOccurredException
 - @D3Fragments.Application.D3FragmentsApplicationOptions
 - @D3Fragments.Application.IBaseCommand

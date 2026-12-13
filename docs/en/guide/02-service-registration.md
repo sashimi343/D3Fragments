@@ -49,7 +49,7 @@ services.AddD3FragmentsApplication(assemblies, configure: null);
 | Parameter | Description |
 |---|---|
 | `assemblies` | Assemblies to search for handlers and domain event handlers. At least one is required |
-| `configure` | A delegate that configures `D3FragmentsApplicationOptions` (optional). See [Domain event handlers](04-application/03-domain-event-handlers.md#log-event-ids) and [Pipeline and transactions](04-application/02-pipeline-and-transactions.md#retrying-on-conflict) for the settings |
+| `configure` | A delegate that configures `D3FragmentsApplicationOptions` (optional). See [Domain event handlers](04-application/03-domain-event-handlers.md#log-event-ids), [Pipeline and transactions](04-application/02-pipeline-and-transactions.md#retrying-on-conflict), and [Compensating external side effects](04-application/02-pipeline-and-transactions.md#compensating-external-side-effects) for the settings |
 
 It registers the following services.
 
@@ -57,7 +57,8 @@ It registers the following services.
 |---|---|---|
 | `IRequestExecutor<TRequest, TResponse>` | `RequestExecutor<TRequest, TResponse>` | Scoped |
 | `IIsolatedRequestExecutor<TRequest, TResponse>` | `IsolatedRequestExecutor<TRequest, TResponse>` | Scoped |
-| `IPipelineBehavior<TRequest, TResponse>` | `RetryOnConflictBehavior<TRequest, TResponse>`, `TransactionBehavior<TRequest, TResponse>`, `UnitOfWorkBehavior<TRequest, TResponse>` | Scoped |
+| `CompensationScope` | `CompensationScope` | Scoped |
+| `IPipelineBehavior<TRequest, TResponse>` | `RetryOnConflictBehavior<TRequest, TResponse>`, `CompensationBehavior<TRequest, TResponse>`, `TransactionBehavior<TRequest, TResponse>`, `UnitOfWorkBehavior<TRequest, TResponse>` | Scoped |
 | `IDomainEventDispatcher` | `DomainEventDispatcher` | Scoped |
 | `IRequestHandler<TRequest, TResponse>` | Implementations in `assemblies` | Scoped |
 | `IBeforeCommitDomainEventHandler<TEvent>`, `IAfterCommitDomainEventHandler<TEvent>` | Implementations in `assemblies` (multiple handlers can be registered for the same event) | Scoped |
