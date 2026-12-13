@@ -300,7 +300,7 @@ public class D3DbContextTests
     }
 
     [Fact]
-    public async Task EfUnitOfWorkは競合をConflictOccurredExceptionに変換する()
+    public async Task EfUnitOfWorkは競合をConcurrencyConflictOccurredExceptionに変換する()
     {
         using var database = new SqliteTestDatabase();
         await using (var dbContext = database.CreateContext())
@@ -320,7 +320,7 @@ public class D3DbContextTests
         var unitOfWork = new EfUnitOfWork<MemberDbContext>(
             second, dispatcher, new ImmediateDispatchStrategy(dispatcher), NullLogger<EfUnitOfWork<MemberDbContext>>.Instance, Options.Create(new D3FragmentsApplicationOptions()));
 
-        var ex = await Assert.ThrowsAsync<ConflictOccurredException>(() => unitOfWork.SaveChangesAsync(TestContext.Current.CancellationToken));
+        var ex = await Assert.ThrowsAsync<ConcurrencyConflictOccurredException>(() => unitOfWork.SaveChangesAsync(TestContext.Current.CancellationToken));
         Assert.IsType<DbUpdateConcurrencyException>(ex.InnerException);
     }
 }

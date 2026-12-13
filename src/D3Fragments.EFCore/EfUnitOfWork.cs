@@ -15,8 +15,8 @@ namespace D3Fragments.EFCore;
 ///     <para xml:lang="ja">EF Coreの<see cref="DbContext"/>に基づく<see cref="IUnitOfWork"/>実装。ドメインイベントは、保存前に同一トランザクション内で<see cref="IBeforeCommitDomainEventHandler{TEvent}"/>へディスパッチし、<c>SaveChangesAsync</c>の前に<see cref="IDomainEventDispatchStrategy"/>で準備（Outbox行としての永続化等）し、Commit成功後にのみ<see cref="IDomainEventDispatchStrategy"/>で<see cref="IAfterCommitDomainEventHandler{TEvent}"/>へ配信する。</para>
 /// </summary>
 /// <remarks>
-///     <para xml:lang="en">Before-commit dispatching is repeated while the handlers raise new domain events, up to 10 rounds; an <see cref="InvalidOperationException"/> is thrown when events are still raised after that. An optimistic concurrency conflict on save (<see cref="DbUpdateConcurrencyException"/>) is converted to <see cref="ConflictOccurredException"/>. When unsaved changes remain after the after-commit delivery (an after-commit handler modified entities directly), they are discarded and an error is logged with <see cref="D3FragmentsApplicationOptions.AfterCommitChangesDiscardedEventId"/>.</para>
-///     <para xml:lang="ja">Commit前のディスパッチは、ハンドラーが新たなドメインイベントを発行する限り最大10回繰り返し、それでも発行される場合は<see cref="InvalidOperationException"/>をスローする。保存時の楽観的同時実行制御の競合（<see cref="DbUpdateConcurrencyException"/>）は<see cref="ConflictOccurredException"/>に変換する。Commit後の配信の後に未保存の変更が残っていた（Commit後のハンドラーがエンティティを直接変更した）場合は、変更を破棄し、<see cref="D3FragmentsApplicationOptions.AfterCommitChangesDiscardedEventId"/>のエラーログを出力する。</para>
+///     <para xml:lang="en">Before-commit dispatching is repeated while the handlers raise new domain events, up to 10 rounds; an <see cref="InvalidOperationException"/> is thrown when events are still raised after that. An optimistic concurrency conflict on save (<see cref="DbUpdateConcurrencyException"/>) is converted to <see cref="ConcurrencyConflictOccurredException"/>. When unsaved changes remain after the after-commit delivery (an after-commit handler modified entities directly), they are discarded and an error is logged with <see cref="D3FragmentsApplicationOptions.AfterCommitChangesDiscardedEventId"/>.</para>
+///     <para xml:lang="ja">Commit前のディスパッチは、ハンドラーが新たなドメインイベントを発行する限り最大10回繰り返し、それでも発行される場合は<see cref="InvalidOperationException"/>をスローする。保存時の楽観的同時実行制御の競合（<see cref="DbUpdateConcurrencyException"/>）は<see cref="ConcurrencyConflictOccurredException"/>に変換する。Commit後の配信の後に未保存の変更が残っていた（Commit後のハンドラーがエンティティを直接変更した）場合は、変更を破棄し、<see cref="D3FragmentsApplicationOptions.AfterCommitChangesDiscardedEventId"/>のエラーログを出力する。</para>
 /// </remarks>
 /// <typeparam name="TContext">
 ///     <para xml:lang="en">The type of the <see cref="DbContext"/>.</para>
@@ -96,7 +96,7 @@ public sealed class EfUnitOfWork<TContext>(
         return response;
     }
 
-    // 楽観ロックの競合をConflictOccurredExceptionに変換して保存する。RepositoryBaseの即時の操作の前の保存でも使う
+    // 楽観ロックの競合をConcurrencyConflictOccurredExceptionに変換して保存する。RepositoryBaseの即時の操作の前の保存でも使う
     internal static async Task<int> SaveChangesConvertingConflictAsync(TContext dbContext, CancellationToken cancellationToken)
     {
         try
@@ -105,7 +105,7 @@ public sealed class EfUnitOfWork<TContext>(
         }
         catch (DbUpdateConcurrencyException ex)
         {
-            throw new ConflictOccurredException(ex, ExceptionMessages.ConflictOccurredException_ConcurrencyConflict);
+            throw new ConcurrencyConflictOccurredException(ExceptionMessages.ConflictOccurredException_ConcurrencyConflict, ex);
         }
     }
 

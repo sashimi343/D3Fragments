@@ -97,8 +97,8 @@ public sealed class PlaceOrderHandlerTests(AppDbFixture fixture) : AppDbTestBase
 ```
 
 - リポジトリは必ず `DbContext` を渡して作ります。ほかの `DbContext` からはトランザクション内のデータを参照できません。
-- `ExecuteAsync` は、本番と同じ `TransactionBehavior` と `UnitOfWorkBehavior` を通して Handler を実行し、Handler の応答を返します。アプリケーションで定義した Pipeline Behavior は適用しません。
-- Command の変更は、Handler が成功すると保存され、例外をスローすると破棄されます。`ITransactionalCommand` の場合は、Handler の途中で DB に書き込んだ内容（`ExecuteImmediateAsync` など）も実行前の状態に戻ります。どちらの場合も、実行後に変更追跡をクリアします。
+- `ExecuteAsync` は、本番と同じ `RetryOnConflictBehavior`・`TransactionBehavior`・`UnitOfWorkBehavior` を通して Handler を実行し、Handler の応答を返します。アプリケーションで定義した Pipeline Behavior は適用しません。
+- Command の変更は、Handler が成功すると保存され、例外をスローすると破棄されます（`ISaveChangesOnFailure` の `DomainException` を除く）。`IRetryOnConflict` は、保存時に競合すると既定の回数までやり直します。`ITransactionalCommand` の場合は、Handler の途中で DB に書き込んだ内容（`ExecuteImmediateAsync` など）も実行前の状態に戻ります。どちらの場合も、実行後に変更追跡をクリアします。
 - 発行されたドメインイベントは `DispatchedEvents` に記録されます。
 - テストのトランザクションの中では新しいトランザクションを開始できないため、`ITransactionalCommand` はセーブポイントを作ってから実行し、失敗したらセーブポイントまで戻します。SQL Server の MARS（Multiple Active Result Sets）はセーブポイントと併用できないため、テストの接続では MARS を有効にしないでください。
 - Handler が `IUnitOfWork` を必要とする場合は、基底クラスの `UnitOfWork` プロパティを渡します。

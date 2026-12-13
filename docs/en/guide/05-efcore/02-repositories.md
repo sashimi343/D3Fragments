@@ -53,7 +53,7 @@ public Task<int> DeleteExpiredAsync(DateOnly today, CancellationToken cancellati
 `ExecuteImmediateAsync` works as follows.
 
 - It can only run within a transaction. Calling it outside a transaction throws `InvalidOperationException`. Make the commands that use it implement `ITransactionalCommand` ([Explicit transactions](../04-application/02-pipeline-and-transactions.md#explicit-transactions)).
-- Before the operation, it saves the pending tracked changes. `UpdatedAt` and `Version` are updated, and optimistic concurrency conflicts are converted to `ConflictOccurredException`, in the same way as a normal save. If the command fails, the saved changes are rolled back with the transaction.
+- Before the operation, it saves the pending tracked changes. `UpdatedAt` and `Version` are updated, and optimistic concurrency conflicts are converted to `ConcurrencyConflictOccurredException`, in the same way as a normal save. If the command fails, the saved changes are rolled back with the transaction.
 - This save does not call before-commit domain event handlers. The recorded events are dispatched by the save at the end of the command.
 
 Note the following points.

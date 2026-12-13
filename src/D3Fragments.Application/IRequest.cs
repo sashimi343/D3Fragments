@@ -67,3 +67,19 @@ public interface IQuery<TResponse> : IRequest<TResponse>, IQuery
 public interface ITransactionalCommand : IBaseCommand
 {
 }
+
+/// <summary>
+///     <para xml:lang="en">Marker interface for a command whose changes are saved even when the handler fails with a <see cref="DomainException"/> (e.g. to record a failed sign-in attempt). The changes are saved and then the <see cref="DomainException"/> is rethrown. When the command is also an <see cref="ITransactionalCommand"/>, the transaction is committed. Changes are discarded as usual for any other exception, or when the save itself fails.</para>
+///     <para xml:lang="ja">Handlerが<see cref="DomainException"/>で失敗した場合も変更を保存するCommand（ログインの失敗の記録など）を識別するマーカーインターフェース。変更を保存してから<see cref="DomainException"/>を再スローする。<see cref="ITransactionalCommand"/>でもある場合は、トランザクションをCommitする。それ以外の例外の場合や、保存そのものが失敗した場合は、通常どおり変更を破棄する。</para>
+/// </summary>
+public interface ISaveChangesOnFailure : IBaseCommand
+{
+}
+
+/// <summary>
+///     <para xml:lang="en">Marker interface for a command that is executed again when saving its changes causes an optimistic concurrency conflict (<see cref="ConcurrencyConflictOccurredException"/>). The changes are discarded and the whole pipeline, including the transaction and the handler, is executed again, up to <see cref="D3FragmentsApplicationOptions.MaxConflictRetryCount"/> times. A <see cref="ConflictOccurredException"/> thrown explicitly by the application is not retried. Do not use this for a command whose handler has side effects outside the database (such as calling an external API), because they are repeated on each retry.</para>
+///     <para xml:lang="ja">変更の保存で楽観ロックの競合（<see cref="ConcurrencyConflictOccurredException"/>）が発生した場合にやり直すCommandを識別するマーカーインターフェース。変更を破棄し、トランザクションとHandlerを含むPipeline全体を、最大<see cref="D3FragmentsApplicationOptions.MaxConflictRetryCount"/>回までやり直す。アプリケーションが明示的にスローした<see cref="ConflictOccurredException"/>ではやり直さない。HandlerがDBの外部に副作用を持つ（外部APIを呼ぶなど）Commandには使わないこと。やり直すたびに副作用も繰り返されるため。</para>
+/// </summary>
+public interface IRetryOnConflict : IBaseCommand
+{
+}

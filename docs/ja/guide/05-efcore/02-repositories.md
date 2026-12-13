@@ -53,7 +53,7 @@ public Task<int> DeleteExpiredAsync(DateOnly today, CancellationToken cancellati
 `ExecuteImmediateAsync` は次のように動きます。
 
 - トランザクションの中でのみ実行できます。トランザクションの外で呼び出すと `InvalidOperationException` をスローします。この操作を使う Command には `ITransactionalCommand` を実装してください（[明示的なトランザクション](../04-application/02-pipeline-and-transactions.md#明示的なトランザクション)）。
-- 操作の前に、追跡中の未保存の変更を保存します。`UpdatedAt`・`Version` の更新と、楽観ロックの競合の `ConflictOccurredException` への変換は、通常の保存と同じです。保存した変更は、Command が失敗した場合にトランザクションとともにロールバックされます。
+- 操作の前に、追跡中の未保存の変更を保存します。`UpdatedAt`・`Version` の更新と、楽観ロックの競合の `ConcurrencyConflictOccurredException` への変換は、通常の保存と同じです。保存した変更は、Command が失敗した場合にトランザクションとともにロールバックされます。
 - この保存では Commit 前のドメインイベントハンドラは呼ばれません。記録されたイベントは、Command の終了時の保存で配信されます。
 
 以下の点に注意してください。

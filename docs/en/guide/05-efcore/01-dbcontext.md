@@ -193,7 +193,8 @@ If you forget to map a value object, EF Core tries to treat it as an entity.
 
 `Version` of `Entity` and `AggregateRoot` is treated as a concurrency token.
 If another operation has already updated the same aggregate, EF Core detects the conflict when saving.
-The Unit of Work converts this into a `ConflictOccurredException` (`ErrorType.Conflict`) and throws it.
+The Unit of Work converts this into a `ConcurrencyConflictOccurredException` (a subclass of `ConflictOccurredException`, with `ErrorType.Conflict`) and throws it.
+A Command that can simply reload and try again can be retried automatically with `IRetryOnConflict` (see [Retrying on conflict](../04-application/02-pipeline-and-transactions.md#retrying-on-conflict)).
 
 Even when only a child entity is changed, the aggregate root's `Version` increases.
 As a result, conflicts are detected even when different parts of an aggregate are changed at the same time.

@@ -93,7 +93,7 @@ public class ExecuteImmediateTests
     }
 
     [Fact]
-    public async Task 途中の保存での競合はConflictOccurredExceptionに変換する()
+    public async Task 途中の保存での競合はConcurrencyConflictOccurredExceptionに変換する()
     {
         using var database = new SqliteTestDatabase();
         await SeedAsync(database);
@@ -107,7 +107,7 @@ public class ExecuteImmediateTests
         secondMember.ChangeEmail(Email.Create("second@example.com"));
         var repository = new ImmediateMemberRepository(second);
 
-        await Assert.ThrowsAsync<ConflictOccurredException>(() => repository.DeleteAllAsync(TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<ConcurrencyConflictOccurredException>(() => repository.DeleteAllAsync(TestContext.Current.CancellationToken));
     }
 
     [Fact]

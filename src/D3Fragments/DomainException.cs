@@ -215,3 +215,36 @@ public class ConflictOccurredException : DomainException
     /// </param>
     public ConflictOccurredException(Exception innerException, string format, params object[] args) : base(ErrorType.Conflict, string.Format(format, args), innerException) { }
 }
+
+/// <summary>
+///   <para xml:lang="en">Represents a <see cref="ConflictOccurredException"/> that indicates an optimistic concurrency conflict detected when the Unit of Work saves the changes. Commands marked with <c>IRetryOnConflict</c> are retried only on this exception, not on a <see cref="ConflictOccurredException"/> thrown explicitly by the application. A custom Unit of Work implementation must throw this exception on a concurrency conflict for the retry to work.</para>
+///   <para xml:lang="ja">Unit of Workが変更を保存したときに検出した、楽観ロックの競合を表す <see cref="ConflictOccurredException"/>。<c>IRetryOnConflict</c>を指定したCommandは、アプリケーションが明示的にスローした <see cref="ConflictOccurredException"/> ではなく、この例外のときだけやり直す。独自のUnit of Workの実装でやり直しを有効にするには、競合時にこの例外をスローする必要がある。</para>
+/// </summary>
+public class ConcurrencyConflictOccurredException : ConflictOccurredException
+{
+    /// <summary>
+    ///   <para xml:lang="en">Initializes a new <see cref="ConcurrencyConflictOccurredException"/>.</para>
+    ///   <para xml:lang="ja">新しい <see cref="ConcurrencyConflictOccurredException"/> を初期化する。</para>
+    /// </summary>
+    /// <param name="message">
+    ///     <para xml:lang="en">The message that describes the error.</para>
+    ///     <para xml:lang="ja">エラーを説明するメッセージ。</para>
+    /// </param>
+    public ConcurrencyConflictOccurredException(string message) : base(message) { }
+
+    /// <summary>
+    ///   <para xml:lang="en">Initializes a new <see cref="ConcurrencyConflictOccurredException"/> with an inner exception.</para>
+    ///   <para xml:lang="ja">内部例外を指定して新しい <see cref="ConcurrencyConflictOccurredException"/> を初期化する。</para>
+    /// </summary>
+    /// <param name="message">
+    ///     <para xml:lang="en">The message that describes the error.</para>
+    ///     <para xml:lang="ja">エラーを説明するメッセージ。</para>
+    /// </param>
+    /// <param name="innerException">
+    ///     <para xml:lang="en">The exception that caused the conflict, such as the concurrency exception of the data access library.</para>
+    ///     <para xml:lang="ja">競合の原因となった例外（データアクセスライブラリの同時実行例外など）。</para>
+    /// </param>
+    public ConcurrencyConflictOccurredException(string message, Exception innerException)
+        // messageは書式指定文字列ではないため、基底クラスの書式指定にそのまま埋め込む
+        : base(innerException, "{0}", message) { }
+}

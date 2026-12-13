@@ -49,7 +49,7 @@ public async Task<IActionResult> OnPostEnableEmailAsync()
 `AddEntityFrameworkStores` と比べて、次の点が異なります。
 
 - ユーザー名の重複：`UserManager<TUser>` は保存済みのユーザーと比べて重複を確認します。同じ保存単位で作ったユーザー同士の重複は確認できず、保存時にデータベースの一意インデックスで `DbUpdateException` になります。`DbUpdateException` は `DomainException` ではないため、エラー応答には変換されません。
-- 同時実行の競合：ユーザーの `ConcurrencyStamp` による競合は、`IdentityResult`（`ConcurrencyFailure`）ではなく、Unit of Work が `ConflictOccurredException` として報告します。
+- 同時実行の競合：ユーザーの `ConcurrencyStamp` による競合は、`IdentityResult`（`ConcurrencyFailure`）ではなく、Unit of Work が `ConcurrencyConflictOccurredException` として報告します。同じアカウントへの同時の更新（ログインの失敗回数など）でやり直したい場合は、Command に `IRetryOnConflict` を追加します（[競合したらやり直す](../04-application/02-pipeline-and-transactions.md#競合したらやり直す)）。
 
 ## Identity の仕様
 

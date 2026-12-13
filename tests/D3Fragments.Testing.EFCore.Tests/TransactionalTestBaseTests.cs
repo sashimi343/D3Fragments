@@ -100,6 +100,42 @@ public sealed class RenameOrderHandler(OrderRepository repository) : IRequestHan
     }
 }
 
+// 集約を追加し、即時の操作で書き込んでからドメインの失敗をスローする、失敗しても保存するCommand
+public sealed record SaveOnFailureCommand(string Name) : ICommand, ITransactionalCommand, ISaveChangesOnFailure;
+
+public sealed class SaveOnFailureHandler(OrderRepository repository) : IRequestHandler<SaveOnFailureCommand>
+{
+    public async Task HandleAsync(SaveOnFailureCommand request, CancellationToken cancellationToken)
+    {
+        repository.Add(Order.Place(request.Name));
+        await repository.FlushAsync(cancellationToken);
+        repository.Add(Order.Place(request.Name + "-unflushed"));
+        throw new DomainException(Error.Validation("failed"));
+    }
+}
+
+public sealed record RetryRenameOrderCommand(UuidV7 OrderId, string Name) : ICommand, IRetryOnConflict;
+
+// 最初の実行だけ、読み込んだ後に別の更新があったようにVersionを進めて、保存時に競合させる
+public sealed class RetryRenameOrderHandler(TestDbContext dbContext) : IRequestHandler<RetryRenameOrderCommand>
+{
+    public int CallCount { get; private set; }
+
+    public async Task HandleAsync(RetryRenameOrderCommand request, CancellationToken cancellationToken)
+    {
+        CallCount++;
+        var order = await new OrderRepository(dbContext).FindAsync(request.OrderId, cancellationToken) ?? throw new InvalidOperationException();
+        if (CallCount == 1)
+        {
+            await dbContext.Orders
+                .Where(x => x.Id == request.OrderId)
+                .ExecuteUpdateAsync(x => x.SetProperty(o => o.Version, o => o.Version + 1), cancellationToken);
+        }
+
+        order.Rename(request.Name);
+    }
+}
+
 public sealed class RenameOnPlacedHandler(OrderRepository repository, string name, Exception? exception = null)
     : IBeforeCommitDomainEventHandler<OrderPlaced>
 {
@@ -302,6 +338,34 @@ public sealed class TransactionalTestBaseTests(PostgreSqlFixture fixture)
             () => ExecuteAsync(new FailingTransactionalHandler(new OrderRepository(DbContext), new DomainException(Error.Validation("e"))), new FailingTransactionalCommand(second)));
 
         await AssertEntityNotExistsAsync<Order>(x => x.Name == first || x.Name == second);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_失敗しても保存するトランザクション付きのコマンドはドメイン例外でも変更をCommitする()
+    {
+        var name = TestData.Unique("save-on-failure");
+
+        await Assert.ThrowsAsync<DomainException>(
+            () => ExecuteAsync(new SaveOnFailureHandler(new OrderRepository(DbContext)), new SaveOnFailureCommand(name)));
+
+        await AssertEntityExistsAsync<Order>(x => x.Name == name);
+        await AssertEntityExistsAsync<Order>(x => x.Name == name + "-unflushed");
+        Assert.Equal(2, DispatchedEvents.OfType<OrderPlaced>().Count());
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_競合時にやり直すコマンドは保存時の競合でやり直す()
+    {
+        var order = Order.Place(TestData.Unique("before"));
+        await SeedAsync(order);
+        var name = TestData.Unique("after");
+        var handler = new RetryRenameOrderHandler(DbContext);
+
+        await ExecuteAsync(handler, new RetryRenameOrderCommand(order.Id, name));
+
+        Assert.Equal(2, handler.CallCount);
+        await AssertEntityExistsAsync<Order>(x => x.Id == order.Id && x.Name == name);
+        Assert.Single(DispatchedEvents.OfType<OrderRenamed>());
     }
 
     [Fact]

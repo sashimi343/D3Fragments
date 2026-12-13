@@ -5,20 +5,25 @@ Pipeline Behavior は、変更の保存やトランザクションなど、す�
 
 ## 標準の Pipeline Behavior
 
-`AddD3FragmentsApplication` は、次の2つの Pipeline Behavior を登録します。
+`AddD3FragmentsApplication` は、次の3つの Pipeline Behavior を登録します。
 
 | Behavior | `Order` | 処理 |
 |---|---:|---|
+| `RetryOnConflictBehavior` | 100 | `IRetryOnConflict` の Command について、保存時に競合したらやり直す |
 | `TransactionBehavior` | 200 | `ITransactionalCommand` の Command について、Handler の実行全体を明示的な DB トランザクションで囲む |
-| `UnitOfWorkBehavior` | 300 | Query 以外のリクエストについて、Handler が正常に終わったら変更を保存する。例外がスローされたら変更を破棄する |
+| `UnitOfWorkBehavior` | 300 | Query 以外のリクエストについて、Handler が正常に終わったら変更を保存する。例外がスローされたら変更を破棄する（`ISaveChangesOnFailure` の場合を除く） |
 
 `Order` が小さい Behavior ほど外側で動きます。
 そのため、`TransactionBehavior` を使う Command では、`UnitOfWorkBehavior` の保存もトランザクションに含まれます。
+`RetryOnConflictBehavior` はトランザクションの外側で動くため、トランザクションごとやり直せます。
 
 ## 変更の保存
 
 `UnitOfWorkBehavior` は、Handler が正常に終わった後に `IUnitOfWork.SaveChangesAsync` を1回呼びます。
 Handler が例外をスローした場合や処理がキャンセルされた場合は、保存せずに変更を破棄し、例外をそのまま再スローします。
+保存そのものが失敗した場合も、変更を破棄して、保存で起きた例外をスローします。
+Handler が失敗の `Result` を返した場合は、正常に終わったものとして保存します。
+失敗しても変更を残したい Command は、[失敗しても変更を保存する](#失敗しても変更を保存する) の方法で型に宣言できます。
 
 呼び出し元の `CancellationToken` は Handler には渡しますが、保存には渡しません。
 Handler が正常に終わった時点で業務上の結果は確定しているため、その後で呼び出し元がキャンセルしても（クライアントが切断しても）保存は中断されません。
@@ -43,6 +48,84 @@ public sealed record ReserveSeatCommand(UuidV7 SeatId, UuidV7 MemberId)
 保存と同じく、Commit も呼び出し元のキャンセルでは中断されません。
 
 リポジトリの `ExecuteImmediateAsync`（`ExecuteUpdate`・`ExecuteDelete`・`ExecuteSql*` などの即時の操作）を使う Command にも、`ITransactionalCommand` が必要です（[即時の操作を実行する](../05-efcore/02-repositories.md#即時の操作を実行する)）。
+
+## 失敗しても変更を保存する
+
+Handler が失敗しても、それまでの変更を残したい場合があります。
+たとえば、確認コードを間違えた回数を数えて、上限を超えたらロックする場合です。
+間違えた回数を保存しないと、何度でも試せてしまいます。
+このような Command には `ISaveChangesOnFailure` を追加します。
+
+```csharp
+public sealed record VerifyEmailCodeCommand(UuidV7 AccountId, string Code)
+    : ICommand, ISaveChangesOnFailure;
+
+public sealed class VerifyEmailCodeCommandHandler(IAccountRepository accounts)
+    : IRequestHandler<VerifyEmailCodeCommand>
+{
+    public async Task HandleAsync(VerifyEmailCodeCommand request, CancellationToken cancellationToken)
+    {
+        Account account = await accounts.FindOrThrowAsync(request.AccountId, cancellationToken);
+        // コードが違う場合は、間違えた回数を増やしてから DomainException をスローする
+        account.VerifyEmailCode(request.Code);
+    }
+}
+```
+
+`ISaveChangesOnFailure` の Command は次のように動きます。
+
+- Handler が `DomainException` をスローした場合は、変更を保存してから、同じ例外を再スローします。呼び出し元には失敗として伝わり、`TryExecuteAsync` で実行した場合は失敗の `Result` が返ります
+- `DomainException` 以外の例外（予期しない障害）がスローされた場合は、通常どおり変更を破棄します
+- `ITransactionalCommand` でもある場合は、変更を保存してトランザクションを Commit してから、例外を再スローします
+- 保存そのものが失敗した場合（競合や、Commit 前のドメインイベントハンドラの例外）は、変更を破棄し、保存で起きた例外をスローします。`ITransactionalCommand` の場合はトランザクションを Rollback します。Handler がスローした `DomainException` は呼び出し元に届きません
+- 保存した変更のドメインイベントは、Handler が成功した場合と同じように配信されます
+
+例外をスローする前に行った変更は、すべて保存されます。
+失敗したときに残したくない変更は、失敗かどうかを判定してから行ってください。
+
+## 競合したらやり直す
+
+同じ集約を同時に更新すると、後から保存した方が楽観ロックの競合で失敗します（[楽観的同時実行制御](../05-efcore/01-dbcontext.md#楽観的同時実行制御)）。
+ログインの失敗回数の記録のように、最新の状態を読み直してやり直せばよい Command には `IRetryOnConflict` を追加します。
+
+```csharp
+// 同じ会員へのポイントの加算が同時に起きても、最新のポイントを読み直して加算し直す
+public sealed record AddPointsCommand(UuidV7 MemberId, int Points)
+    : ICommand, IRetryOnConflict;
+```
+
+`IRetryOnConflict` の Command は次のように動きます。
+
+- 保存時の競合で `ConcurrencyConflictOccurredException` がスローされると、変更を破棄し、Pipeline の残り（トランザクション、Handler、保存）をもう一度実行します。Handler は集約をデータベースから読み直します
+- やり直すたびに警告ログを出力します
+- 待ち時間を空けずに、すぐやり直します
+- 最大回数（既定値は3回）までやり直しても競合する場合は、最後の `ConcurrencyConflictOccurredException` をそのままスローします
+- やり直すのは、Unit of Work が保存時に検出した競合だけです。アプリケーションが明示的にスローした `ConflictOccurredException` や、その他の例外ではやり直しません
+- `ISaveChangesOnFailure` でもある場合は、失敗時の保存で競合したときもやり直します
+
+> [!WARNING]
+> やり直すと、Handler と Commit 前のドメインイベントハンドラも、もう一度実行されます。
+> Handler が外部 API（メールの送信、決済など）を呼ぶ Command に `IRetryOnConflict` を追加すると、やり直すたびに外部 API も呼ばれます。
+> データベースの外に影響する処理は、Commit 後のドメインイベントハンドラで行ってください。Commit 後のハンドラは Commit に成功した1回だけ呼ばれます。
+
+Handler のインスタンスと Scoped のサービスは、やり直しても同じものが使われます。
+Handler やサービスがフィールドに状態を持つ場合は、前の実行での状態が残ったままやり直します。
+
+`IUnitOfWork` を独自に実装する場合は、保存時の競合で `ConcurrencyConflictOccurredException` をスローしてください。
+`ConflictOccurredException` をスローしても、やり直しは行われません。
+
+やり直しの最大回数とログのイベント ID は、`D3FragmentsApplicationOptions` で変えられます。
+
+| プロパティ | 既定値 | 内容 |
+|---|---|---|
+| `MaxConflictRetryCount` | 3 | 最初の実行を含まない、やり直しの最大回数。0 にするとやり直さない |
+| `ConflictRetriedEventId` | 1003 | やり直すときに出力する警告ログのイベント ID |
+
+```csharp
+builder.Services.AddD3FragmentsApplication(
+    [typeof(AddPointsCommand).Assembly],
+    options => options.MaxConflictRetryCount = 5);
+```
 
 ## 別のスコープで Command を実行する
 
@@ -103,7 +186,7 @@ public sealed class LoggingBehavior<TRequest, TResponse>(ILogger<LoggingBehavior
     : IPipelineBehavior<TRequest, TResponse>
     where TRequest : IRequest<TResponse>
 {
-    public int Order => 100;
+    public int Order => 50;
 
     public async Task<TResponse> HandleAsync(TRequest request, RequestHandlerDelegate<TResponse> next, CancellationToken cancellationToken)
     {
@@ -120,7 +203,8 @@ builder.Services.AddScoped(typeof(IPipelineBehavior<,>), typeof(LoggingBehavior<
 ```
 
 実行順序は DI の登録順ではなく、`Order` の値で決まります。
-上の例では `Order` が 100 なので、標準の Behavior より外側で動きます。
+上の例では `Order` が 50 なので、標準の Behavior より外側で動きます。
+`Order` を 100 から 200 の間にすると、`RetryOnConflictBehavior` の内側で動くため、やり直すたびに実行されます。
 
 `next` を呼ぶと、Pipeline の次の処理（次の Behavior か Handler）が実行されます。
 
@@ -132,7 +216,12 @@ builder.Services.AddScoped(typeof(IPipelineBehavior<,>), typeof(LoggingBehavior<
 - <xref:D3Fragments.Application.IPipelineBehavior`2>
 - <xref:D3Fragments.Application.UnitOfWorkBehavior`2>
 - <xref:D3Fragments.Application.TransactionBehavior`2>
+- <xref:D3Fragments.Application.RetryOnConflictBehavior`2>
 - @D3Fragments.Application.ITransactionalCommand
+- @D3Fragments.Application.ISaveChangesOnFailure
+- @D3Fragments.Application.IRetryOnConflict
+- @D3Fragments.ConcurrencyConflictOccurredException
+- @D3Fragments.Application.D3FragmentsApplicationOptions
 - @D3Fragments.Application.IBaseCommand
 - @D3Fragments.Application.IUnitOfWork
 - <xref:D3Fragments.Application.IIsolatedRequestExecutor`2>

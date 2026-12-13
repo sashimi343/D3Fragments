@@ -162,7 +162,7 @@ public sealed class D3UserStoreTests : IDisposable
         await first.ServiceProvider.SaveAsync();
         Assert.True((await second.ServiceProvider.Users().UpdateSecurityStampAsync(secondAccount)).Succeeded);
 
-        await Assert.ThrowsAsync<ConflictOccurredException>(second.ServiceProvider.SaveAsync);
+        await Assert.ThrowsAsync<ConcurrencyConflictOccurredException>(second.ServiceProvider.SaveAsync);
     }
 
     [Fact]

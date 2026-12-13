@@ -1,4 +1,4 @@
-﻿using System.Linq.Expressions;
+using System.Linq.Expressions;
 
 using D3Fragments.Application;
 using D3Fragments.EFCore;
@@ -140,8 +140,8 @@ public abstract class TransactionalTestBase<TDbContext, TFixture> : IAsyncLifeti
     ///     <para xml:lang="ja">D3FragmentsのPipeline Behaviorを通してHandlerを実行し、ChangeTrackerをクリアする。</para>
     /// </summary>
     /// <remarks>
-    ///     <para xml:lang="en">This method applies <see cref="TransactionBehavior{TRequest, TResponse}"/> and <see cref="UnitOfWorkBehavior{TRequest, TResponse}"/> with <see cref="UnitOfWork"/>. Pipeline behaviors defined by the application are not applied. Changes of a command are saved when the handler succeeds, and discarded when the handler throws an exception. For an <see cref="ITransactionalCommand"/>, the database is also rolled back to the state before the execution. Domain events are dispatched when saving, and they can be verified with <see cref="DispatchedEvents"/>.</para>
-    ///     <para xml:lang="ja">このメソッドは<see cref="UnitOfWork"/>を使う<see cref="TransactionBehavior{TRequest, TResponse}"/>と<see cref="UnitOfWorkBehavior{TRequest, TResponse}"/>を適用する。アプリケーションが定義したPipeline Behaviorは適用しない。コマンドの変更はHandlerが成功した場合に保存され、Handlerが例外をスローした場合は破棄される。<see cref="ITransactionalCommand"/>の場合は、データベースも実行前の状態にロールバックされる。ドメインイベントは保存時に発火し、<see cref="DispatchedEvents"/>で検証できる。</para>
+    ///     <para xml:lang="en">This method applies <see cref="RetryOnConflictBehavior{TRequest, TResponse}"/>, <see cref="TransactionBehavior{TRequest, TResponse}"/> and <see cref="UnitOfWorkBehavior{TRequest, TResponse}"/> with <see cref="UnitOfWork"/> and the default <see cref="D3FragmentsApplicationOptions"/>. Pipeline behaviors defined by the application are not applied. Changes of a command are saved when the handler succeeds, and discarded when the handler throws an exception (except a <see cref="DomainException"/> of an <see cref="ISaveChangesOnFailure"/>). For an <see cref="ITransactionalCommand"/>, the database is also rolled back to the state before the execution. An <see cref="IRetryOnConflict"/> is executed again on a concurrency conflict. Domain events are dispatched when saving, and they can be verified with <see cref="DispatchedEvents"/>.</para>
+    ///     <para xml:lang="ja">このメソッドは<see cref="UnitOfWork"/>と既定の<see cref="D3FragmentsApplicationOptions"/>を使う<see cref="RetryOnConflictBehavior{TRequest, TResponse}"/>、<see cref="TransactionBehavior{TRequest, TResponse}"/>、<see cref="UnitOfWorkBehavior{TRequest, TResponse}"/>を適用する。アプリケーションが定義したPipeline Behaviorは適用しない。コマンドの変更はHandlerが成功した場合に保存され、Handlerが例外をスローした場合は破棄される（<see cref="ISaveChangesOnFailure"/>の<see cref="DomainException"/>を除く）。<see cref="ITransactionalCommand"/>の場合は、データベースも実行前の状態にロールバックされる。<see cref="IRetryOnConflict"/>は競合時にやり直す。ドメインイベントは保存時に発火し、<see cref="DispatchedEvents"/>で検証できる。</para>
     /// </remarks>
     /// <typeparam name="TRequest">
     ///     <para xml:lang="en">The type of the request.</para>
@@ -321,7 +321,15 @@ public abstract class TransactionalTestBase<TDbContext, TFixture> : IAsyncLifeti
     // 本番のAddD3FragmentsApplicationが登録するPipeline Behaviorと同じものを並べる（一致はテストで検証する）
     internal static IPipelineBehavior<TRequest, TResponse>[] CreateBehaviors<TRequest, TResponse>(IUnitOfWork unitOfWork)
         where TRequest : IRequest<TResponse>
-        => [new TransactionBehavior<TRequest, TResponse>(unitOfWork), new UnitOfWorkBehavior<TRequest, TResponse>(unitOfWork)];
+        =>
+        [
+            new RetryOnConflictBehavior<TRequest, TResponse>(
+                unitOfWork,
+                Options.Create(new D3FragmentsApplicationOptions()),
+                NullLogger<RetryOnConflictBehavior<TRequest, TResponse>>.Instance),
+            new TransactionBehavior<TRequest, TResponse>(unitOfWork),
+            new UnitOfWorkBehavior<TRequest, TResponse>(unitOfWork),
+        ];
 
     /// <summary>
     ///     <para xml:lang="en">Verifies that the database contains an entity that matches the predicate.</para>
