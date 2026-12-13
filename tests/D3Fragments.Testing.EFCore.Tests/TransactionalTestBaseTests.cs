@@ -103,14 +103,28 @@ public sealed class RenameOrderHandler(OrderRepository repository) : IRequestHan
 public sealed class RenameOnPlacedHandler(OrderRepository repository, string name, Exception? exception = null)
     : IBeforeCommitDomainEventHandler<OrderPlaced>
 {
+    public CancellationToken ReceivedToken { get; private set; }
+
     public async Task HandleAsync(OrderPlaced domainEvent, CancellationToken cancellationToken)
     {
+        ReceivedToken = cancellationToken;
         var order = await repository.FindAsync(domainEvent.OrderId, cancellationToken) ?? throw new InvalidOperationException();
         order.Rename(name);
         if (exception is not null)
         {
             throw exception;
         }
+    }
+}
+
+// 集約を即時の操作でデータベースへ書き込んでから失敗するハンドラー
+public sealed class FlushThenFailOnPlacedHandler(OrderRepository repository, string name) : IBeforeCommitDomainEventHandler<OrderPlaced>
+{
+    public async Task HandleAsync(OrderPlaced domainEvent, CancellationToken cancellationToken)
+    {
+        repository.Add(Order.Place(name));
+        await repository.FlushAsync(cancellationToken);
+        throw new DomainException(Error.Validation("e"));
     }
 }
 
@@ -351,6 +365,63 @@ public sealed class TransactionalTestBaseTests(PostgreSqlFixture fixture)
         await AssertEntityExistsAsync<Order>(x => x.Id == order.Id && x.Name == name);
         Assert.Equal(order.Id, DomainEventAssert.Raised<OrderRenamed>(DispatchedEvents).OrderId);
         Assert.Empty(DbContext.ChangeTracker.Entries());
+    }
+
+    [Fact]
+    public async Task HandleEventAsync_本番と同じくキャンセルできないトークンをハンドラに渡す()
+    {
+        var order = Order.Place(TestData.Unique("before"));
+        await SeedAsync(order);
+        var handler = new RenameOnPlacedHandler(new OrderRepository(DbContext), TestData.Unique("after"));
+
+        await HandleEventAsync(handler, new OrderPlaced(order.Id, TestTime.Now));
+
+        Assert.False(handler.ReceivedToken.CanBeCanceled);
+    }
+
+    [Fact]
+    public async Task HandleEventAsync_失敗した場合はハンドラが即時の操作で書き込んだ内容もロールバックする()
+    {
+        var name = TestData.Unique("flushed");
+
+        await Assert.ThrowsAsync<DomainException>(
+            () => HandleEventAsync(new FlushThenFailOnPlacedHandler(new OrderRepository(DbContext), name), new OrderPlaced(UuidV7.NewUuidV7(), TestTime.Now)));
+
+        await AssertEntityNotExistsAsync<Order>(x => x.Name == name);
+    }
+
+    [Fact]
+    public async Task UnitOfWork_トランザクションの中で保存したイベントは処理が成功してから記録する()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var failed = TestData.Unique("failed");
+        var succeeded = TestData.Unique("succeeded");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => UnitOfWork.ExecuteInTransactionAsync<int>(
+            async ct =>
+            {
+                DbContext.Add(Order.Place(failed));
+                await UnitOfWork.SaveChangesAsync(ct);
+                throw new InvalidOperationException();
+            },
+            cancellationToken));
+
+        Assert.Empty(DispatchedEvents);
+        await AssertEntityNotExistsAsync<Order>(x => x.Name == failed);
+
+        var savedEventsInScope = -1;
+        await UnitOfWork.ExecuteInTransactionAsync(
+            async ct =>
+            {
+                DbContext.Add(Order.Place(succeeded));
+                var affected = await UnitOfWork.SaveChangesAsync(ct);
+                savedEventsInScope = DispatchedEvents.Count;
+                return affected;
+            },
+            cancellationToken);
+
+        Assert.Equal(0, savedEventsInScope);
+        DomainEventAssert.Raised<OrderPlaced>(DispatchedEvents);
     }
 
     [Fact]

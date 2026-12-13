@@ -133,7 +133,8 @@ public async Task 停止中の顧客は注文できない()
 
 `HandleEventAsync` にハンドラとイベントを渡します。
 ハンドラを呼び出した後に `UnitOfWork.SaveChangesAsync` で保存し、変更追跡をクリアします。
-ハンドラか保存が例外をスローした場合は、変更を破棄してその例外をスローします。
+本番と同じく、ハンドラの `cancellationToken` には `CancellationToken.None` が渡ります。
+ハンドラか保存が例外をスローした場合は、変更を破棄し、ハンドラが DB に書き込んだ内容も実行前の状態に戻してから、その例外をスローします。
 
 ```csharp
 [Fact]

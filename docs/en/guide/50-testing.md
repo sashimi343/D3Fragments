@@ -133,7 +133,8 @@ public async Task SuspendedCustomerCannotPlaceOrder()
 
 Pass the handler and the event to `HandleEventAsync`.
 After invoking the handler, it saves with `UnitOfWork.SaveChangesAsync` and clears the change tracker.
-If the handler or the save throws an exception, it discards the changes and throws the exception.
+As in production, `CancellationToken.None` is passed to the handler's `cancellationToken`.
+If the handler or the save throws an exception, it discards the changes, rolls back the data that the handler wrote to the database, and then throws the exception.
 
 ```csharp
 [Fact]

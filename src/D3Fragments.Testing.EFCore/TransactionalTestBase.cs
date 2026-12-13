@@ -53,14 +53,7 @@ public abstract class TransactionalTestBase<TDbContext, TFixture> : IAsyncLifeti
         ArgumentNullException.ThrowIfNull(fixture);
         Fixture = fixture;
         DbContext = fixture.CreateDbContext();
-        UnitOfWork = new SavepointUnitOfWork(
-            new EfUnitOfWork<TDbContext>(
-                DbContext,
-                _dispatcher,
-                new ImmediateDispatchStrategy(_dispatcher),
-                NullLogger<EfUnitOfWork<TDbContext>>.Instance,
-                Options.Create(new D3FragmentsApplicationOptions())),
-            DbContext);
+        UnitOfWork = new SavepointUnitOfWork(DbContext, _dispatcher);
     }
 
     /// <summary>
@@ -280,8 +273,8 @@ public abstract class TransactionalTestBase<TDbContext, TFixture> : IAsyncLifeti
     ///     <para xml:lang="ja">Commit前のドメインイベントハンドラーを呼び出し、<see cref="UnitOfWork"/>で変更を保存したうえで、ChangeTrackerをクリアする。</para>
     /// </summary>
     /// <remarks>
-    ///     <para xml:lang="en">When the handler or the save throws an exception, the changes are discarded and the exception is thrown as it is. Domain events raised by the aggregates that the handler changed are recorded in <see cref="DispatchedEvents"/>, and their handlers are not invoked. An after-commit domain event handler does not save changes, so call its <c>HandleAsync</c> method directly.</para>
-    ///     <para xml:lang="ja">ハンドラーまたは保存が例外をスローした場合は、変更を破棄し、例外をそのままスローする。ハンドラーが変更した集約が発行したドメインイベントは<see cref="DispatchedEvents"/>に記録され、そのハンドラーは呼び出されない。Commit後のドメインイベントハンドラーは変更を保存しないため、<c>HandleAsync</c>メソッドを直接呼び出すこと。</para>
+    ///     <para xml:lang="en">As in production, <see cref="CancellationToken.None"/> is passed to the handler. When the handler or the save throws an exception, the changes are discarded, data written to the database by the handler is rolled back, and the exception is thrown as it is. Domain events raised by the aggregates that the handler changed are recorded in <see cref="DispatchedEvents"/>, and their handlers are not invoked. An after-commit domain event handler does not save changes, so call its <c>HandleAsync</c> method directly.</para>
+    ///     <para xml:lang="ja">本番と同じく、ハンドラーには<see cref="CancellationToken.None"/>を渡す。ハンドラーまたは保存が例外をスローした場合は、変更を破棄し、ハンドラーがデータベースに書き込んだ内容をロールバックしたうえで、例外をそのままスローする。ハンドラーが変更した集約が発行したドメインイベントは<see cref="DispatchedEvents"/>に記録され、そのハンドラーは呼び出されない。Commit後のドメインイベントハンドラーは変更を保存しないため、<c>HandleAsync</c>メソッドを直接呼び出すこと。</para>
     /// </remarks>
     /// <typeparam name="TEvent">
     ///     <para xml:lang="en">The type of the domain event.</para>
@@ -307,16 +300,16 @@ public abstract class TransactionalTestBase<TDbContext, TFixture> : IAsyncLifeti
         where TEvent : IDomainEvent
     {
         ArgumentNullException.ThrowIfNull(handler);
-        var cancellationToken = TestContext.Current.CancellationToken;
         try
         {
-            await handler.HandleAsync(domainEvent, cancellationToken).ConfigureAwait(false);
-            await UnitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch
-        {
-            UnitOfWork.DiscardChanges();
-            throw;
+            // 本番ではUnitOfWorkBehaviorの保存から呼ばれるため、ハンドラーと保存にはキャンセルできないトークンを渡す
+            await UnitOfWork.ExecuteInTransactionAsync(
+                async ct =>
+                {
+                    await handler.HandleAsync(domainEvent, ct).ConfigureAwait(false);
+                    return await UnitOfWork.SaveChangesAsync(ct).ConfigureAwait(false);
+                },
+                CancellationToken.None).ConfigureAwait(false);
         }
         finally
         {
@@ -375,29 +368,77 @@ public abstract class TransactionalTestBase<TDbContext, TFixture> : IAsyncLifeti
 
     // テストのトランザクションの中では新しいトランザクションを開始できないため、トランザクションをセーブポイントで再現する。
     // 入れ子の検出はしない。入れ子になるのはHandlerがIUnitOfWorkでトランザクションを操作する場合だけで、DFR0012が禁止している
-    private sealed class SavepointUnitOfWork(IUnitOfWork inner, DbContext dbContext) : IUnitOfWork
+    private sealed class SavepointUnitOfWork : IUnitOfWork, IDomainEventDispatchStrategy
     {
         private const string SavepointName = "d3fragments_transactional_command";
 
-        public Task<int> SaveChangesAsync(CancellationToken cancellationToken) => inner.SaveChangesAsync(cancellationToken);
+        private readonly TDbContext _dbContext;
+        private readonly SpyDomainEventDispatcher _dispatcher;
+        private readonly EfUnitOfWork<TDbContext> _inner;
 
-        public void DiscardChanges() => inner.DiscardChanges();
+        // セーブポイントの中で保存したイベント。本番のCommit後と同じく、処理が成功してから配信する
+        private List<IDomainEvent>? _pendingEvents;
+
+        public SavepointUnitOfWork(TDbContext dbContext, SpyDomainEventDispatcher dispatcher)
+        {
+            _dbContext = dbContext;
+            _dispatcher = dispatcher;
+            _inner = new EfUnitOfWork<TDbContext>(
+                dbContext,
+                dispatcher,
+                this,
+                NullLogger<EfUnitOfWork<TDbContext>>.Instance,
+                Options.Create(new D3FragmentsApplicationOptions()));
+        }
+
+        public Task<int> SaveChangesAsync(CancellationToken cancellationToken) => _inner.SaveChangesAsync(cancellationToken);
+
+        public void DiscardChanges() => _inner.DiscardChanges();
 
         public async Task<TResponse> ExecuteInTransactionAsync<TResponse>(
             Func<CancellationToken, Task<TResponse>> action,
             CancellationToken cancellationToken)
         {
-            var transaction = dbContext.Database.CurrentTransaction!;
+            var transaction = _dbContext.Database.CurrentTransaction!;
             await transaction.CreateSavepointAsync(SavepointName, cancellationToken).ConfigureAwait(false);
+            _pendingEvents = [];
+            TResponse response;
             try
             {
-                return await action(cancellationToken).ConfigureAwait(false);
+                response = await action(cancellationToken).ConfigureAwait(false);
             }
             catch
             {
-                inner.DiscardChanges();
+                _pendingEvents = null;
+                _inner.DiscardChanges();
                 await transaction.RollbackToSavepointAsync(SavepointName, CancellationToken.None).ConfigureAwait(false);
                 throw;
+            }
+
+            var events = _pendingEvents;
+            _pendingEvents = null;
+            await DispatchAsync(events).ConfigureAwait(false);
+            return response;
+        }
+
+        public Task PrepareAsync(DbContext dbContext, IReadOnlyList<IDomainEvent> events, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task DispatchAfterCommitAsync(IReadOnlyList<IDomainEvent> events, CancellationToken cancellationToken)
+        {
+            if (_pendingEvents is null)
+            {
+                return DispatchAsync(events);
+            }
+
+            _pendingEvents.AddRange(events);
+            return Task.CompletedTask;
+        }
+
+        private async Task DispatchAsync(IEnumerable<IDomainEvent> events)
+        {
+            foreach (var domainEvent in events)
+            {
+                await _dispatcher.DispatchAfterCommitAsync(domainEvent).ConfigureAwait(false);
             }
         }
     }
