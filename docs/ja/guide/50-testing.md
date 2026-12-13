@@ -6,7 +6,7 @@ D3Fragments を使うアプリケーションのテストの方針と、テス�
 
 | パッケージ | 内容 | 主な依存先 |
 |---|---|---|
-| `Sashimi343.D3Fragments.Testing` | `ResultAssert`、`DomainEventAssert`、`SpyDomainEventDispatcher`、`TestData`、`TestTime` | xunit.v3.assert、Microsoft.Extensions.TimeProvider.Testing |
+| `Sashimi343.D3Fragments.Testing` | `ResultAssert`、`DomainEventAssert`、`DomainEventExtensions`、`SpyDomainEventDispatcher`、`TestData`、`TestTime` | xunit.v3.assert、Microsoft.Extensions.TimeProvider.Testing |
 | `Sashimi343.D3Fragments.Testing.EFCore` | `DatabaseContainerFixture`、`TransactionalTestBase` | Sashimi343.D3Fragments.EFCore、Testcontainers、xunit.v3.extensibility.core |
 
 DBMS ごとのパッケージ（`Testcontainers.PostgreSql`、`Npgsql.EntityFrameworkCore.PostgreSQL` など）は、アプリケーション側のテストプロジェクトで参照してください。
@@ -22,7 +22,7 @@ DBMS ごとのパッケージ（`Testcontainers.PostgreSql`、`Npgsql.EntityFram
 
 - リポジトリには複雑な読み取りも実装するため、リポジトリのフェイクは作りません。Handler のテストでも、本物のリポジトリを実 DB に対して使います。
 - DB のコンテナはテストアセンブリ全体で1つだけ起動します。1テストあたりのコストはトランザクションの開始とロールバックだけです。
-- ドメインイベントは「発行されたこと」だけを検証します。ドメインイベントハンドラは別のテストで検証します。
+- ドメインイベントは「発行されたこと」だけを検証します。ドメインイベントハンドラは別のテストで検証します（[ドメインイベントハンドラのテスト](#ドメインイベントハンドラのテスト)）。
 
 ### テストプロジェクトの構成例
 
@@ -97,10 +97,66 @@ public sealed class PlaceOrderHandlerTests(AppDbFixture fixture) : AppDbTestBase
 ```
 
 - リポジトリは必ず `DbContext` を渡して作ります。ほかの `DbContext` からはトランザクション内のデータを参照できません。
-- `ExecuteAsync` は Handler を実行し、Handler の応答を返します。Command の場合は、その後に `UnitOfWork.SaveChangesAsync` で保存して、変更追跡をクリアします。本番の `UnitOfWorkBehavior` と同じ保存処理を通るため、発行されたドメインイベントは `DispatchedEvents` に記録されます。
-- `TransactionBehavior` は適用しません。テスト自体がトランザクション内で動くためです。Handler の中で `IUnitOfWork.ExecuteInTransactionAsync` を直接呼ぶと、トランザクションが入れ子になって失敗します。
+- `ExecuteAsync` は、本番と同じ `TransactionBehavior` と `UnitOfWorkBehavior` を通して Handler を実行し、Handler の応答を返します。アプリケーションで定義した Pipeline Behavior は適用しません。
+- Command の変更は、Handler が成功すると保存され、例外をスローすると破棄されます。`ITransactionalCommand` の場合は、Handler の途中で DB に書き込んだ内容（`ExecuteImmediateAsync` など）も実行前の状態に戻ります。どちらの場合も、実行後に変更追跡をクリアします。
+- 発行されたドメインイベントは `DispatchedEvents` に記録されます。
+- テストのトランザクションの中では新しいトランザクションを開始できないため、`ITransactionalCommand` はセーブポイントを作ってから実行し、失敗したらセーブポイントまで戻します。SQL Server の MARS（Multiple Active Result Sets）はセーブポイントと併用できないため、テストの接続では MARS を有効にしないでください。
 - Handler が `IUnitOfWork` を必要とする場合は、基底クラスの `UnitOfWork` プロパティを渡します。
 - 保存後の状態を詳しく検証したい場合は、リポジトリで取得し直します。`ExecuteAsync` の後は変更追跡がクリアされているため、DB から読み込まれます。
+
+### 失敗のテスト
+
+Handler が `DomainException` をスローするケースは、`TryExecuteAsync` で失敗の `Result` として受け取って検証します。
+
+```csharp
+[Fact]
+public async Task 停止中の顧客は注文できない()
+{
+    var customer = CustomerTestFactory.CreateSuspended();
+    await SeedAsync(customer);
+    var handler = new PlaceOrderHandler(new OrderRepository(DbContext), new CustomerRepository(DbContext));
+
+    var result = await TryExecuteAsync(handler, new PlaceOrderCommand(customer.Id));
+
+    ResultAssert.HasError(result, ErrorType.Conflict);
+    await AssertEntityNotExistsAsync<Order>(x => x.CustomerId == customer.Id);
+}
+```
+
+- 変更は `ExecuteAsync` と同じように破棄されます。
+- `DomainException` 以外の例外はそのままスローされます。
+- 応答の無い Command では、`TryExecuteAsync` は `Result` を返します。
+
+## ドメインイベントハンドラのテスト
+
+### Commit 前のハンドラ
+
+`HandleEventAsync` にハンドラとイベントを渡します。
+ハンドラを呼び出した後に `UnitOfWork.SaveChangesAsync` で保存し、変更追跡をクリアします。
+ハンドラか保存が例外をスローした場合は、変更を破棄してその例外をスローします。
+
+```csharp
+[Fact]
+public async Task 返却が遅れた会員は貸出停止になる()
+{
+    var member = MemberTestFactory.Create();
+    await SeedAsync(member);
+    var handler = new SuspendMemberOnOverdueReturnHandler(new MemberRepository(DbContext));
+
+    await HandleEventAsync(handler, BookReturnedDomainEventTestFactory.CreateOverdue(member.Id));
+
+    Member saved = await new MemberRepository(DbContext).FindOrThrowAsync(member.Id, TestContext.Current.CancellationToken);
+    Assert.True(saved.IsLoanSuspended);
+}
+```
+
+ハンドラが変更した集約が発行したイベントは、`DispatchedEvents` に記録されます。
+そのイベントのハンドラは呼ばれません。
+
+### Commit 後のハンドラ
+
+Commit 後のハンドラは変更を保存しないため、`HandleAsync` を直接呼び出します。
+ハンドラが Command を実行する場合は、`IRequestExecutor` をスパイに差し替え、呼ばれたこととリクエストの内容を確認します。
 
 ## ドメインのテスト
 
@@ -124,6 +180,26 @@ public void 空の書名は検証エラーになる()
     var result = BookTitle.TryCreate("");
 
     ResultAssert.HasError(result, ErrorType.Validation);
+}
+```
+
+準備の段階で発行されたイベントを検証から除きたい場合は、`PopDomainEvents` で取り出して破棄してから操作します。
+`DomainEventAssert.Raised` は該当するイベントがちょうど1つであることを検証するため、同じ型のイベントが複数発行されると失敗します。
+その場合は、`PopDomainEvents` の戻り値を直接検証します。
+
+```csharp
+[Fact]
+public void 数量を2回変更すると変更のイベントが2つ発行される()
+{
+    var order = OrderTestFactory.CreatePlaced();
+    order.PopDomainEvents(); // 注文時のイベントを除く
+
+    order.ChangeQuantity(2);
+    order.ChangeQuantity(3);
+
+    var events = order.PopDomainEvents();
+    Assert.Equal(2, events.Count);
+    Assert.All(events, e => Assert.IsType<OrderQuantityChanged>(e));
 }
 ```
 
@@ -177,6 +253,7 @@ await SeedAsync(orders); // IEnumerable もそのまま渡せる
 
 - @D3Fragments.Testing.ResultAssert
 - @D3Fragments.Testing.DomainEventAssert
+- @D3Fragments.Testing.DomainEventExtensions
 - @D3Fragments.Testing.TestData
 - @D3Fragments.Testing.TestTime
 - <xref:D3Fragments.Testing.EFCore.DatabaseContainerFixture`1>
