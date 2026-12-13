@@ -28,8 +28,8 @@ public sealed class UnitOfWorkBehavior<TRequest, TResponse>(
         catch (DomainException exception) when (request is ISaveChangesOnFailure)
         {
             await SaveChangesAsync().ConfigureAwait(false);
-            // トランザクション付きの場合に、TransactionBehaviorがCommitしてよい失敗かを判断できるよう記録する
-            SavedFailures.Add(exception);
+            // TransactionBehaviorとRetryOnConflictBehaviorが、保存できた失敗かを判断できるよう記録する
+            SavedFailures.Add(request, exception);
             throw;
         }
         catch

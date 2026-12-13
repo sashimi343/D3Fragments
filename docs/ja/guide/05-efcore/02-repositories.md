@@ -53,7 +53,7 @@ public Task<int> DeleteExpiredAsync(DateOnly today, CancellationToken cancellati
 `ExecuteImmediateAsync` は次のように動きます。
 
 - トランザクションの中でのみ実行できます。トランザクションの外で呼び出すと `InvalidOperationException` をスローします。この操作を使う Command には `ITransactionalCommand` を実装してください（[明示的なトランザクション](../04-application/02-pipeline-and-transactions.md#明示的なトランザクション)）。
-- 操作の前に、追跡中の未保存の変更を保存します。`UpdatedAt`・`Version` の更新と、楽観ロックの競合の `ConcurrencyConflictOccurredException` への変換は、通常の保存と同じです。保存した変更は、Command が失敗した場合にトランザクションとともにロールバックされます。
+- 操作の前に、追跡中の未保存の変更を保存します。`UpdatedAt`・`Version` の更新と、楽観ロックの競合の `ConcurrencyConflictOccurredException` への変換は、通常の保存と同じです。保存した変更は、Command が失敗した場合にトランザクションとともにロールバックされます。ただし `ISaveChangesOnFailure` の Command では、Handler が `DomainException` をスローした後の保存が成功すると、この保存で書き込んだ内容も Commit されます。
 - この保存では Commit 前のドメインイベントハンドラは呼ばれません。記録されたイベントは、Command の終了時の保存で配信されます。
 
 以下の点に注意してください。
@@ -61,7 +61,7 @@ public Task<int> DeleteExpiredAsync(DateOnly today, CancellationToken cancellati
 - 操作の結果は、追跡中のエンティティには反映されません。
 - 集約のテーブルに対する `ExecuteUpdate` では、`UpdatedAt`・`Version` は更新されません。必要であれば、`SetProperty` で自分で設定してください。
 - 途中の保存の後で同じ集約をもう一度変更すると、1つの Command で `Version` が2回加算されます。
-- `TransactionalTestBase` の中ではテスト用のトランザクションが開始済みのため、`ExecuteImmediateAsync` を呼び出せます。`ExecuteAsync` で実行した `ITransactionalCommand` が失敗すると、即時の操作で書き込んだ内容も実行前の状態に戻ります（[テスト](../50-testing.md#handler-のテスト)）。
+- `TransactionalTestBase` の中ではテスト用のトランザクションが開始済みのため、`ExecuteImmediateAsync` を呼び出せます。`ExecuteAsync` で実行した `ITransactionalCommand` が失敗すると、即時の操作で書き込んだ内容も実行前の状態に戻ります。`ISaveChangesOnFailure` でもある場合に `DomainException` の後の保存が成功したときは、戻りません（[テスト](../50-testing.md#handler-のテスト)）。
 
 ### 実装するときの注意
 

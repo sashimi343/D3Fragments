@@ -11,12 +11,20 @@ internal sealed class RecordingUnitOfWork : IUnitOfWork
     // 指定した回数目の保存で例外をスローする（1始まり）
     public Dictionary<int, Exception> SaveFailures { get; } = [];
 
+    // 保存の中で実行する処理（Commit前のハンドラーから別スコープのCommandを実行する場合を再現する）
+    public Func<Task>? OnSave { get; set; }
+
     private int _saveCount;
 
-    public Task<int> SaveChangesAsync(CancellationToken cancellationToken)
+    public async Task<int> SaveChangesAsync(CancellationToken cancellationToken)
     {
         Calls.Add("Save");
-        return SaveFailures.TryGetValue(++_saveCount, out var exception) ? throw exception : Task.FromResult(1);
+        if (OnSave is not null)
+        {
+            await OnSave();
+        }
+
+        return SaveFailures.TryGetValue(++_saveCount, out var exception) ? throw exception : 1;
     }
 
     public void DiscardChanges() => Calls.Add("Discard");
@@ -74,6 +82,12 @@ internal sealed record RetryCommand : ICommand<int>, IRetryOnConflict;
 internal sealed record TransactionalRetryCommand : ICommand<int>, ITransactionalCommand, IRetryOnConflict;
 
 internal sealed record PlainCommand : ICommand<int>;
+
+internal sealed record SaveOnFailureRetryCommand : ICommand<int>, ISaveChangesOnFailure, IRetryOnConflict;
+
+internal sealed record TransactionalSaveOnFailureRetryCommand : ICommand<int>, ITransactionalCommand, ISaveChangesOnFailure, IRetryOnConflict;
+
+internal readonly record struct ValueTransactionalSaveOnFailureCommand : ICommand<int>, ITransactionalCommand, ISaveChangesOnFailure;
 
 public class CommandExecutionPolicyTests
 {
@@ -287,6 +301,74 @@ public class CommandExecutionPolicyTests
 
         Assert.Equal(1, handler.CallCount);
         Assert.Empty(logger.Entries);
+    }
+
+    // 別スコープの保存の競合がHandlerから伝わった場合、変更は保存・Commit済みのため、やり直すと変更が重複する
+    [Fact]
+    public async Task 失敗時に保存しやり直すトランザクション付きCommand_Handlerがスローした競合は保存してCommitしやり直さない()
+    {
+        var conflict = Conflict();
+        var handler = new ScriptedHandler<TransactionalSaveOnFailureRetryCommand>(conflict);
+        var (executor, unitOfWork, logger) = CreateExecutor(handler);
+
+        var thrown = await Assert.ThrowsAsync<ConcurrencyConflictOccurredException>(() => executor.ExecuteAsync(new TransactionalSaveOnFailureRetryCommand(), CancellationToken.None));
+
+        Assert.Same(conflict, thrown);
+        Assert.Equal(1, handler.CallCount);
+        Assert.Equal(["Begin", "Save", "Commit"], unitOfWork.Calls);
+        Assert.Empty(logger.Entries);
+    }
+
+    [Fact]
+    public async Task 失敗時に保存しやり直すCommand_Handlerがスローした競合は保存しやり直さない()
+    {
+        var handler = new ScriptedHandler<SaveOnFailureRetryCommand>(Conflict());
+        var (executor, unitOfWork, _) = CreateExecutor(handler);
+
+        await Assert.ThrowsAsync<ConcurrencyConflictOccurredException>(() => executor.ExecuteAsync(new SaveOnFailureRetryCommand(), CancellationToken.None));
+
+        Assert.Equal(1, handler.CallCount);
+        Assert.Equal(["Save"], unitOfWork.Calls);
+    }
+
+    [Fact]
+    public async Task 失敗時に保存しやり直すCommand_失敗時の保存が競合したらやり直す()
+    {
+        var handler = new ScriptedHandler<SaveOnFailureRetryCommand>(new DomainValidationException("ng"));
+        var (executor, unitOfWork, _) = CreateExecutor(handler);
+        unitOfWork.SaveFailures[1] = Conflict();
+
+        var response = await executor.ExecuteAsync(new SaveOnFailureRetryCommand(), CancellationToken.None);
+
+        Assert.Equal(2, response);
+        Assert.Equal(["Save", "Discard", "Discard", "Save"], unitOfWork.Calls);
+    }
+
+    // 別スコープで実行した内側のCommandが保存できた失敗は、外側の保存の成功を意味しない
+    [Fact]
+    public async Task 失敗時に保存するトランザクション付きCommand_保存中に別スコープのCommandが保存できた失敗が伝わったらロールバックする()
+    {
+        var innerFailure = new DomainValidationException("inner");
+        var (inner, innerUnitOfWork, _) = CreateExecutor(new ScriptedHandler<SaveOnFailureCommand>(innerFailure));
+        var (executor, unitOfWork, _) = CreateExecutor(new ScriptedHandler<TransactionalSaveOnFailureCommand>(new DomainValidationException("outer")));
+        unitOfWork.OnSave = () => inner.ExecuteAsync(new SaveOnFailureCommand(), CancellationToken.None);
+
+        var thrown = await Assert.ThrowsAsync<DomainValidationException>(() => executor.ExecuteAsync(new TransactionalSaveOnFailureCommand(), CancellationToken.None));
+
+        Assert.Same(innerFailure, thrown);
+        Assert.Equal(["Save"], innerUnitOfWork.Calls);
+        Assert.Equal(["Begin", "Save", "Discard", "Rollback"], unitOfWork.Calls);
+    }
+
+    // 値型のリクエストはBehaviorごとにボックス化されるが、同じ実行として照合する
+    [Fact]
+    public async Task 値型の失敗時に保存するトランザクション付きCommand_DomainExceptionなら保存してCommitする()
+    {
+        var (executor, unitOfWork, _) = CreateExecutor(new ScriptedHandler<ValueTransactionalSaveOnFailureCommand>(new DomainValidationException("ng")));
+
+        await Assert.ThrowsAsync<DomainValidationException>(() => executor.ExecuteAsync(new ValueTransactionalSaveOnFailureCommand(), CancellationToken.None));
+
+        Assert.Equal(["Begin", "Save", "Commit"], unitOfWork.Calls);
     }
 
     [Fact]

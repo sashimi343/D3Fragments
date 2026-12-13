@@ -53,7 +53,7 @@ public Task<int> DeleteExpiredAsync(DateOnly today, CancellationToken cancellati
 `ExecuteImmediateAsync` works as follows.
 
 - It can only run within a transaction. Calling it outside a transaction throws `InvalidOperationException`. Make the commands that use it implement `ITransactionalCommand` ([Explicit transactions](../04-application/02-pipeline-and-transactions.md#explicit-transactions)).
-- Before the operation, it saves the pending tracked changes. `UpdatedAt` and `Version` are updated, and optimistic concurrency conflicts are converted to `ConcurrencyConflictOccurredException`, in the same way as a normal save. If the command fails, the saved changes are rolled back with the transaction.
+- Before the operation, it saves the pending tracked changes. `UpdatedAt` and `Version` are updated, and optimistic concurrency conflicts are converted to `ConcurrencyConflictOccurredException`, in the same way as a normal save. If the command fails, the saved changes are rolled back with the transaction. However, for an `ISaveChangesOnFailure` command, when the save after the handler throws a `DomainException` succeeds, the data written by this save is also committed.
 - This save does not call before-commit domain event handlers. The recorded events are dispatched by the save at the end of the command.
 
 Note the following points.
@@ -61,7 +61,7 @@ Note the following points.
 - The result of the operation is not reflected in tracked entities.
 - An `ExecuteUpdate` on an aggregate table does not update `UpdatedAt` or `Version`. Set them yourself with `SetProperty` if needed.
 - If the same aggregate is changed again after the save, `Version` is incremented twice in one command.
-- In `TransactionalTestBase`, the test transaction has already been started, so `ExecuteImmediateAsync` can be called. When an `ITransactionalCommand` executed with `ExecuteAsync` fails, the data written by immediate operations is also rolled back to the state before the execution ([Testing](../50-testing.md#testing-handlers)).
+- In `TransactionalTestBase`, the test transaction has already been started, so `ExecuteImmediateAsync` can be called. When an `ITransactionalCommand` executed with `ExecuteAsync` fails, the data written by immediate operations is also rolled back to the state before the execution. When the command is also an `ISaveChangesOnFailure` and the save after a `DomainException` succeeds, the data is not rolled back ([Testing](../50-testing.md#testing-handlers)).
 
 ### Things to note when implementing
 

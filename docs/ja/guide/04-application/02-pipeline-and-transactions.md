@@ -101,7 +101,7 @@ public sealed record AddPointsCommand(UuidV7 MemberId, int Points)
 - 待ち時間を空けずに、すぐやり直します
 - 最大回数（既定値は3回）までやり直しても競合する場合は、最後の `ConcurrencyConflictOccurredException` をそのままスローします
 - やり直すのは、Unit of Work が保存時に検出した競合だけです。アプリケーションが明示的にスローした `ConflictOccurredException` や、その他の例外ではやり直しません
-- `ISaveChangesOnFailure` でもある場合は、失敗時の保存で競合したときもやり直します
+- `ISaveChangesOnFailure` でもある場合は、失敗時の保存で競合したときもやり直します。Handler がスローした `ConcurrencyConflictOccurredException`（別のスコープで実行した Command から伝わったものなど）は、変更を保存した後のため、やり直しません
 
 > [!WARNING]
 > やり直すと、Handler と Commit 前のドメインイベントハンドラも、もう一度実行されます。

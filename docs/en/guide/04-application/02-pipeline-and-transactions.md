@@ -101,7 +101,7 @@ A Command with `IRetryOnConflict` works as follows.
 - The retry starts immediately, without waiting
 - When the conflict still occurs after the maximum number of retries (3 by default), the last `ConcurrencyConflictOccurredException` is thrown as is
 - Only conflicts that the Unit of Work detects on save are retried. A `ConflictOccurredException` thrown explicitly by the application and other exceptions are not retried
-- When the Command is also an `ISaveChangesOnFailure`, a conflict in the save on failure is also retried
+- When the Command is also an `ISaveChangesOnFailure`, a conflict in the save on failure is also retried. A `ConcurrencyConflictOccurredException` thrown by the handler (for example, one propagated from a Command executed in a separate scope) is not retried, because the changes have already been saved
 
 > [!WARNING]
 > A retry also executes the handler and the before-commit domain event handlers again.

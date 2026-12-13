@@ -18,13 +18,14 @@ public sealed class TransactionBehavior<TRequest, TResponse>(
     public Task<TResponse> HandleAsync(TRequest request, RequestHandlerDelegate<TResponse> next, CancellationToken cancellationToken) =>
         request switch
         {
-            ITransactionalCommand and ISaveChangesOnFailure => ExecuteCommittingSavedFailureAsync(next, cancellationToken),
+            ITransactionalCommand and ISaveChangesOnFailure => ExecuteCommittingSavedFailureAsync(request, next, cancellationToken),
             ITransactionalCommand => unitOfWork.ExecuteInTransactionAsync(ct => next(ct), cancellationToken),
             _ => next(cancellationToken),
         };
 
-    private async Task<TResponse> ExecuteCommittingSavedFailureAsync(RequestHandlerDelegate<TResponse> next, CancellationToken cancellationToken)
+    private async Task<TResponse> ExecuteCommittingSavedFailureAsync(TRequest request, RequestHandlerDelegate<TResponse> next, CancellationToken cancellationToken)
     {
+        using var tracking = SavedFailures.Track(request);
         ExceptionDispatchInfo? savedFailure = null;
         var response = await unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
@@ -32,7 +33,7 @@ public sealed class TransactionBehavior<TRequest, TResponse>(
             {
                 return await next(ct).ConfigureAwait(false);
             }
-            catch (DomainException exception) when (SavedFailures.Remove(exception))
+            catch (DomainException exception) when (SavedFailures.Contains(request, exception))
             {
                 // 変更は保存済みのため、例外をいったん受け止めてCommitさせ、Commitの後で再スローする
                 savedFailure = ExceptionDispatchInfo.Capture(exception);
