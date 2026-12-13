@@ -3,6 +3,7 @@
   <PropertyGroup>
     <Description>Helpers for tests against a real database with Testcontainers and D3Fragments.EFCore.</Description>
     <PackageTags>$(PackageTags);testing;testcontainers;efcore</PackageTags>
+    <AppDesignerFolder>Resources</AppDesignerFolder>
   </PropertyGroup>
 
   <ItemGroup>
@@ -17,6 +18,20 @@
   <ItemGroup>
     <PackageReference Include="Testcontainers" />
     <PackageReference Include="xunit.v3.extensibility.core" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Update="Resources\ExceptionMessages.Designer.cs">
+      <DesignTime>True</DesignTime>
+      <AutoGen>True</AutoGen>
+      <DependentUpon>ExceptionMessages.resx</DependentUpon>
+    </Compile>
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Update="Resources\ExceptionMessages.resx">
+      <Generator>ResXFileCodeGenerator</Generator>
+      <LastGenOutput>ExceptionMessages.Designer.cs</LastGenOutput>
+    </EmbeddedResource>
   </ItemGroup>
 
 </Project>

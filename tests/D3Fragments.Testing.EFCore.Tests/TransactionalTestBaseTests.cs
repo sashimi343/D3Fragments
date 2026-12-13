@@ -459,6 +459,25 @@ public sealed class TransactionalTestBaseTests(PostgreSqlFixture fixture)
     }
 
     [Fact]
+    public async Task UnitOfWork_トランザクションの入れ子は例外になり外側の書き込みはロールバックされる()
+    {
+        var outer = TestData.Unique("outer");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => UnitOfWork.ExecuteInTransactionAsync(
+            async ct =>
+            {
+                DbContext.Add(Order.Place(outer));
+                await UnitOfWork.SaveChangesAsync(ct);
+                await ExecuteAsync(new RenameOrderHandler(new OrderRepository(DbContext)), new RenameOrderCommand(UuidV7.NewUuidV7(), "inner"));
+                return 0;
+            },
+            TestContext.Current.CancellationToken));
+
+        await AssertEntityNotExistsAsync<Order>(x => x.Name == outer);
+        Assert.Empty(DispatchedEvents);
+    }
+
+    [Fact]
     public async Task 不正な引数は例外になる()
     {
         Assert.Throws<ArgumentNullException>(() => new SeedOnlyTest(null!));

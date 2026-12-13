@@ -1,8 +1,9 @@
-using System.Linq.Expressions;
+﻿using System.Linq.Expressions;
 
 using D3Fragments.Application;
 using D3Fragments.EFCore;
 using D3Fragments.EFCore.DomainEvents;
+using D3Fragments.Testing.EFCore.Resources;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -73,8 +74,8 @@ public abstract class TransactionalTestBase<TDbContext, TFixture> : IAsyncLifeti
     ///     <para xml:lang="ja"><see cref="DbContext"/>の変更を保存し、発火したドメインイベントを<see cref="DispatchedEvents"/>に記録するUnit of Workを取得する。</para>
     /// </summary>
     /// <remarks>
-    ///     <para xml:lang="en"><see cref="IUnitOfWork.ExecuteInTransactionAsync{TResponse}(Func{CancellationToken, Task{TResponse}}, CancellationToken)"/> runs the action within a savepoint of the test transaction, and rolls back to the savepoint when the action fails.</para>
-    ///     <para xml:lang="ja"><see cref="IUnitOfWork.ExecuteInTransactionAsync{TResponse}(Func{CancellationToken, Task{TResponse}}, CancellationToken)"/>は、テストのトランザクションのセーブポイントの中で処理を実行し、処理が失敗した場合はセーブポイントまでロールバックする。</para>
+    ///     <para xml:lang="en"><see cref="IUnitOfWork.ExecuteInTransactionAsync{TResponse}(Func{CancellationToken, Task{TResponse}}, CancellationToken)"/> runs the action within a savepoint of the test transaction, and rolls back to the savepoint when the action fails. Domain events saved in the action are recorded in <see cref="DispatchedEvents"/> after the action succeeds. As in production, a nested call throws <see cref="InvalidOperationException"/>.</para>
+    ///     <para xml:lang="ja"><see cref="IUnitOfWork.ExecuteInTransactionAsync{TResponse}(Func{CancellationToken, Task{TResponse}}, CancellationToken)"/>は、テストのトランザクションのセーブポイントの中で処理を実行し、処理が失敗した場合はセーブポイントまでロールバックする。処理の中で保存したドメインイベントは、処理が成功した後に<see cref="DispatchedEvents"/>に記録される。本番と同じく、入れ子で呼び出すと<see cref="InvalidOperationException"/>がスローされる。</para>
     /// </remarks>
     protected IUnitOfWork UnitOfWork { get; }
 
@@ -366,8 +367,7 @@ public abstract class TransactionalTestBase<TDbContext, TFixture> : IAsyncLifeti
         Assert.False(await DbContext.Set<TEntity>().AnyAsync(predicate, TestContext.Current.CancellationToken).ConfigureAwait(false));
     }
 
-    // テストのトランザクションの中では新しいトランザクションを開始できないため、トランザクションをセーブポイントで再現する。
-    // 入れ子の検出はしない。入れ子になるのはHandlerがIUnitOfWorkでトランザクションを操作する場合だけで、DFR0012が禁止している
+    // テストのトランザクションの中では新しいトランザクションを開始できないため、トランザクションをセーブポイントで再現する
     private sealed class SavepointUnitOfWork : IUnitOfWork, IDomainEventDispatchStrategy
     {
         private const string SavepointName = "d3fragments_transactional_command";
@@ -399,6 +399,12 @@ public abstract class TransactionalTestBase<TDbContext, TFixture> : IAsyncLifeti
             Func<CancellationToken, Task<TResponse>> action,
             CancellationToken cancellationToken)
         {
+            // 本番のEfUnitOfWorkと同じく入れ子を拒否する。許すと内側のセーブポイントと保留中のイベントで外側の状態を上書きしてしまう
+            if (_pendingEvents is not null)
+            {
+                throw new InvalidOperationException(ExceptionMessages.InvalidOperationException_TransactionAlreadyStarted);
+            }
+
             var transaction = _dbContext.Database.CurrentTransaction!;
             await transaction.CreateSavepointAsync(SavepointName, cancellationToken).ConfigureAwait(false);
             _pendingEvents = [];
