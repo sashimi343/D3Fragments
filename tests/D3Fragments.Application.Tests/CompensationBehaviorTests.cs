@@ -278,22 +278,87 @@ public class CompensationBehaviorTests
         }, CancellationToken.None);
 
         Assert.Equal(["inner"], compensated);
-        Assert.Equal(0, compensation.Count);
     }
+
+    [Fact]
+    public async Task 同じスコープで並行する実行の補償は混ざらない()
+    {
+        var compensation = new CompensationScope();
+        var compensated = new List<string>();
+        var behavior = new CompensationBehavior<PlainCommand, int>(
+            compensation, new RecordingUnitOfWork(), Options.Create(new D3FragmentsApplicationOptions()), NullLogger<CompensationBehavior<PlainCommand, int>>.Instance);
+        var gate = new TaskCompletionSource();
+        Task Record(string name)
+        {
+            compensated.Add(name);
+            return Task.CompletedTask;
+        }
+
+        // 先に始めた実行が登録した後で待っている間に、後から始めた実行が成功する
+        var failing = behavior.HandleAsync(new PlainCommand(), async ct =>
+        {
+            await compensation.StepAsync(_ => Task.CompletedTask, _ => Record("failing"), ct);
+            await gate.Task;
+            throw new DomainFailureException();
+        }, CancellationToken.None);
+        await behavior.HandleAsync(new PlainCommand(), async ct =>
+        {
+            await compensation.StepAsync(_ => Task.CompletedTask, _ => Record("succeeded"), ct);
+            return 1;
+        }, CancellationToken.None);
+        gate.SetResult();
+
+        await Assert.ThrowsAsync<DomainFailureException>(() => failing);
+        Assert.Equal(["failing"], compensated);
+    }
+
+    [Fact]
+    public async Task リクエストの実行の外でStepAsyncを呼ぶとステップを実行せずに例外をスローする()
+    {
+        var compensation = new CompensationScope();
+        var executed = false;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => compensation.StepAsync(_ =>
+        {
+            executed = true;
+            return Task.FromResult(1);
+        }, (_, _) => Task.CompletedTask, CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => compensation.StepAsync(_ =>
+        {
+            executed = true;
+            return Task.CompletedTask;
+        }, _ => Task.CompletedTask, CancellationToken.None));
+
+        Assert.False(executed);
+    }
+
+    private static CompensationBehavior<PlainCommand, int> CreateBehavior(CompensationScope compensation) =>
+        new(compensation, new RecordingUnitOfWork(), Options.Create(new D3FragmentsApplicationOptions()), NullLogger<CompensationBehavior<PlainCommand, int>>.Instance);
 
     [Fact]
     public async Task ステップが失敗した場合は補償処理を登録しない()
     {
         var stepFailure = new InvalidOperationException("step");
         var compensation = new CompensationScope();
+        var compensated = false;
 
-        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            compensation.StepAsync(_ => Task.FromException<int>(stepFailure), (_, _) => Task.CompletedTask, CancellationToken.None));
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            compensation.StepAsync(_ => Task.FromException(stepFailure), _ => Task.CompletedTask, CancellationToken.None));
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => CreateBehavior(compensation).HandleAsync(new PlainCommand(), async ct =>
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                compensation.StepAsync(_ => Task.FromException(stepFailure), _ =>
+                {
+                    compensated = true;
+                    return Task.CompletedTask;
+                }, ct));
+            return await compensation.StepAsync(_ => Task.FromException<int>(stepFailure), (_, _) =>
+            {
+                compensated = true;
+                return Task.CompletedTask;
+            }, ct);
+        }, CancellationToken.None));
 
         Assert.Same(stepFailure, thrown);
-        Assert.Equal(0, compensation.Count);
+        Assert.False(compensated);
     }
 
     [Fact]
@@ -303,16 +368,19 @@ public class CompensationBehaviorTests
         var compensation = new CompensationScope();
         var tokens = new List<CancellationToken>();
 
-        var result = await compensation.StepAsync(ct =>
+        var result = await CreateBehavior(compensation).HandleAsync(new PlainCommand(), async ct =>
         {
-            tokens.Add(ct);
-            return Task.FromResult(42);
-        }, (_, _) => Task.CompletedTask, cts.Token);
-        await compensation.StepAsync(ct =>
-        {
-            tokens.Add(ct);
-            return Task.CompletedTask;
-        }, _ => Task.CompletedTask, cts.Token);
+            await compensation.StepAsync(c =>
+            {
+                tokens.Add(c);
+                return Task.CompletedTask;
+            }, _ => Task.CompletedTask, ct);
+            return await compensation.StepAsync(c =>
+            {
+                tokens.Add(c);
+                return Task.FromResult(42);
+            }, (_, _) => Task.CompletedTask, ct);
+        }, cts.Token);
 
         Assert.Equal(42, result);
         Assert.Equal([cts.Token, cts.Token], tokens);

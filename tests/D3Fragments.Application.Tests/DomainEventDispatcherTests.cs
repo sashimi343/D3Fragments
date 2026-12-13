@@ -47,6 +47,13 @@ public class DomainEventDispatcherTests
         public Task HandleAsync(SampleEvent domainEvent, CancellationToken cancellationToken) => throw new InvalidOperationException("ng");
     }
 
+    // 依存先が登録されていないため、解決に失敗するハンドラー
+    private sealed class UnresolvableHandler(IServiceScopeFactory unused, Uri missing) : IAfterCommitDomainEventHandler<SampleEvent>
+    {
+        public Task HandleAsync(SampleEvent domainEvent, CancellationToken cancellationToken) =>
+            Task.FromResult((unused, missing));
+    }
+
     // ログの出力内容を記録するロガー
     private sealed class RecordingLogger : ILogger<DomainEventDispatcher>
     {
@@ -145,6 +152,24 @@ public class DomainEventDispatcherTests
         Assert.IsType<InvalidOperationException>(entry.Exception);
         Assert.Contains(typeof(ThrowingHandler).FullName!, entry.Message, StringComparison.Ordinal);
         Assert.Contains(typeof(SampleEvent).FullName!, entry.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Commit後_ハンドラーの解決に失敗してもログを出力して例外を伝播しない()
+    {
+        var (dispatcher, log, logger) = CreateDispatcher(services =>
+        {
+            services.AddScoped<IAfterCommitDomainEventHandler<SampleEvent>, FirstHandler>();
+            services.AddScoped<IAfterCommitDomainEventHandler<SampleEvent>, UnresolvableHandler>();
+        });
+
+        await dispatcher.DispatchAfterCommitAsync(new SampleEvent(DateTimeOffset.UtcNow));
+
+        Assert.Empty(log.Calls);
+        var entry = Assert.Single(logger.Entries, x => x.Level == LogLevel.Error);
+        Assert.Equal(1001, entry.EventId.Id);
+        Assert.IsType<InvalidOperationException>(entry.Exception);
+        Assert.Contains(typeof(IAfterCommitDomainEventHandler<SampleEvent>).FullName!, entry.Message, StringComparison.Ordinal);
     }
 
     [Fact]

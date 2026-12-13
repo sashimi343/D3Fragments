@@ -64,4 +64,7 @@
   <data name="InvalidOperationException_RequestMustBeCommandOrQuery" xml:space="preserve">
     <value>リクエスト型 {0} は ICommand&lt;TResponse&gt; または IQuery&lt;TResponse&gt; のどちらか一方を実装してください。</value>
   </data>
+  <data name="InvalidOperationException_CompensationScopeOutsideRequest" xml:space="preserve">
+    <value>CompensationScope.StepAsync は、IRequestExecutor でリクエストを実行している間に呼び出してください。リクエストが失敗したときに CompensationBehavior が補償処理を呼び出せるようにするためです。</value>
+  </data>
 </root>

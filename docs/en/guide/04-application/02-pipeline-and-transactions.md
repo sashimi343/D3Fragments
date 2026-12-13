@@ -168,6 +168,7 @@ public sealed class ChangePlanCommandHandler(
 - The compensation receives the result of the step (such as the ID of the data created by the external API)
 - When the step throws an exception, the compensation is not registered
 - When the step returns no result, use the overload whose compensation also receives no result
+- When it is called outside the execution of a request through `IRequestExecutor`, it throws `InvalidOperationException` without executing the step
 
 `CompensationBehavior` invokes the registered compensations as follows:
 
@@ -177,7 +178,6 @@ public sealed class ChangePlanCommandHandler(
 - When a compensation throws an exception, it writes an error log and continues with the remaining compensations. The caller receives the original exception
 - For an `IRetryOnConflict` Command, it invokes the compensations registered in the failed attempt before the retry. The retried attempt executes the steps again
 - The compensations registered in a Command executed through `IIsolatedRequestExecutor` are invoked only when that Command fails. They are not invoked when the calling Command fails, because the inner Command has already been committed in a separate transaction
-- The compensations registered in a before-commit domain event handler are invoked in the same way
 
 For an `ISaveChangesOnFailure` Command, when the save (commit) after a `DomainException` succeeds, the compensations are not invoked, because the changes have been committed.
 To record the failure in the database while undoing the update to the external API, add `ICompensateOnSavedFailure` instead of `ISaveChangesOnFailure`.
@@ -193,7 +193,9 @@ public sealed record ChargeCommand(UuidV7 OrderId)
 >
 > - When a compensation itself fails
 > - When the process terminates abnormally before the compensations are invoked
+> - When the step throws an exception after the external API has completed the update (such as a response timeout). The compensation is not registered. A retry by `IRetryOnConflict` can also update the external API twice
 >
+> If the external API supports an idempotency key (a key that prevents the same request from being processed twice), use it.
 > If you need to detect such inconsistencies later, commit an attempt record before calling the external API, as described in [Executing a command in a separate scope](#executing-a-command-in-a-separate-scope).
 
 You can change the event ID of the log written when a compensation fails with `D3FragmentsApplicationOptions`.

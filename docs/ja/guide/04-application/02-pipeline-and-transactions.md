@@ -168,6 +168,7 @@ public sealed class ChangePlanCommandHandler(
 - 補償処理はステップの結果（外部 API で作成したデータの ID など）を受け取ります
 - ステップが例外をスローした場合は、補償処理を登録しません
 - ステップが結果を返さない場合は、補償処理も結果を受け取らないオーバーロードを使います
+- `IRequestExecutor` によるリクエストの実行の外で呼び出すと、ステップを実行せずに `InvalidOperationException` をスローします
 
 登録した補償処理は、`CompensationBehavior` が次のように呼び出します。
 
@@ -177,7 +178,6 @@ public sealed class ChangePlanCommandHandler(
 - 補償処理が例外をスローした場合は、エラーログを出力して残りの補償処理を続けます。呼び出し元には元の例外が伝わります
 - `IRetryOnConflict` の Command では、やり直す前に、失敗した試行で登録した補償処理を呼び出します。やり直した試行では、ステップがもう一度実行されます
 - `IIsolatedRequestExecutor` で実行した Command で登録した補償処理は、その Command が失敗したときだけ呼び出します。呼び出し元の Command が失敗しても呼び出しません。内側の Command は別のトランザクションで Commit 済みのためです
-- Commit 前のドメインイベントハンドラで登録した補償処理も、同じように呼び出します
 
 `ISaveChangesOnFailure` の Command で、`DomainException` の後の保存（Commit）が成功した場合は、補償処理を呼び出しません。変更が Commit 済みのためです。
 失敗を DB に記録しつつ、外部 API の更新は取り消したい場合は、`ISaveChangesOnFailure` の代わりに `ICompensateOnSavedFailure` を追加します。
@@ -193,7 +193,9 @@ public sealed record ChargeCommand(UuidV7 OrderId)
 >
 > - 補償処理自体が失敗した場合
 > - 補償処理を呼び出す前に、プロセスが異常終了した場合
+> - 外部 API が更新を終えた後で、ステップが例外をスローした場合（応答のタイムアウトなど）。補償処理は登録されません。`IRetryOnConflict` でやり直すと、外部 API が二重に更新されることもあります
 >
+> 外部 API が冪等キー（同じ要求を二重に処理しないためのキー）に対応していれば、それを使ってください。
 > このような不整合を後から検知する必要がある場合は、[別のスコープで Command を実行する](#別のスコープで-command-を実行する) の方法で、外部 API を呼ぶ前に試行記録を確定させてください。
 
 補償処理の失敗を出力するログのイベント ID は、`D3FragmentsApplicationOptions` で変えられます。

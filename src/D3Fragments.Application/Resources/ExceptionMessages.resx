@@ -64,4 +64,7 @@
   <data name="InvalidOperationException_RequestMustBeCommandOrQuery" xml:space="preserve">
     <value>The request type {0} must implement exactly one of ICommand&lt;TResponse&gt; and IQuery&lt;TResponse&gt;.</value>
   </data>
+  <data name="InvalidOperationException_CompensationScopeOutsideRequest" xml:space="preserve">
+    <value>CompensationScope.StepAsync must be called while a request is being executed through IRequestExecutor, so that CompensationBehavior can invoke the compensation when the request fails.</value>
+  </data>
 </root>

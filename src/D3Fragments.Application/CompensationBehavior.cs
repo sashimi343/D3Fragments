@@ -47,25 +47,16 @@ public sealed class CompensationBehavior<TRequest, TResponse>(
     {
         // 保存できた失敗かを判断するため、UnitOfWorkBehaviorの記録先を用意する
         using var tracking = SavedFailures.Track(unitOfWork);
-        var start = compensationScope.Count;
-        TResponse response;
+        var frame = compensationScope.Begin();
         try
         {
-            response = await next(cancellationToken).ConfigureAwait(false);
+            return await next(cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (request is ICompensateOnSavedFailure || !SavedFailures.Contains(unitOfWork, exception))
         {
-            var compensations = compensationScope.TakeFrom(start);
-            if (request is ICompensateOnSavedFailure || !SavedFailures.Contains(unitOfWork, exception))
-            {
-                await CompensateAsync(compensations).ConfigureAwait(false);
-            }
-
+            await CompensateAsync(frame.ToList()).ConfigureAwait(false);
             throw;
         }
-
-        compensationScope.TakeFrom(start);
-        return response;
     }
 
     private async Task CompensateAsync(List<Func<CancellationToken, Task>> compensations)

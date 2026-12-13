@@ -1,3 +1,5 @@
+using D3Fragments.Application.Resources;
+
 namespace D3Fragments.Application;
 
 /// <summary>
@@ -6,7 +8,9 @@ namespace D3Fragments.Application;
 /// </summary>
 public sealed class CompensationScope
 {
-    private readonly List<Func<CancellationToken, Task>> _compensations = [];
+    // 補償処理の登録先は、CompensationBehaviorの実行ごとに非同期の流れに持つ。
+    // 同じスコープで並行する実行や、入れ子の実行の登録が混ざらないようにするため
+    private readonly AsyncLocal<Frame?> _current = new();
 
     /// <summary>
     ///     <para xml:lang="en">Executes a step and, when the step completes, registers its compensation.</para>
@@ -36,6 +40,10 @@ public sealed class CompensationScope
     ///     <para xml:lang="en">Thrown when <paramref name="step"/> or <paramref name="compensate"/> is <see langword="null"/>.</para>
     ///     <para xml:lang="ja"><paramref name="step"/>または<paramref name="compensate"/>が<see langword="null"/>の場合にスローされる。</para>
     /// </exception>
+    /// <exception cref="InvalidOperationException">
+    ///     <para xml:lang="en">Thrown when this method is called outside the execution of a request through <see cref="IRequestExecutor{TRequest, TResponse}"/>. The step is not executed.</para>
+    ///     <para xml:lang="ja"><see cref="IRequestExecutor{TRequest, TResponse}"/>によるリクエストの実行の外で呼び出した場合にスローされる。ステップは実行されない。</para>
+    /// </exception>
     public async Task<T> StepAsync<T>(
         Func<CancellationToken, Task<T>> step,
         Func<T, CancellationToken, Task> compensate,
@@ -44,13 +52,12 @@ public sealed class CompensationScope
         ArgumentNullException.ThrowIfNull(step);
         ArgumentNullException.ThrowIfNull(compensate);
 
+        // 補償できない呼び出しを防ぐため、ステップを実行する前に登録先を確かめる
+        var frame = _current.Value ?? throw new InvalidOperationException(ExceptionMessages.InvalidOperationException_CompensationScopeOutsideRequest);
+
         // ステップが失敗した場合、外部には何も起きていないとみなし、補償処理を登録しない
         var result = await step(cancellationToken).ConfigureAwait(false);
-        lock (_compensations)
-        {
-            _compensations.Add(ct => compensate(result, ct));
-        }
-
+        frame.Add(ct => compensate(result, ct));
         return result;
     }
 
@@ -78,6 +85,10 @@ public sealed class CompensationScope
     ///     <para xml:lang="en">Thrown when <paramref name="step"/> or <paramref name="compensate"/> is <see langword="null"/>.</para>
     ///     <para xml:lang="ja"><paramref name="step"/>または<paramref name="compensate"/>が<see langword="null"/>の場合にスローされる。</para>
     /// </exception>
+    /// <exception cref="InvalidOperationException">
+    ///     <para xml:lang="en">Thrown when this method is called outside the execution of a request through <see cref="IRequestExecutor{TRequest, TResponse}"/>. The step is not executed.</para>
+    ///     <para xml:lang="ja"><see cref="IRequestExecutor{TRequest, TResponse}"/>によるリクエストの実行の外で呼び出した場合にスローされる。ステップは実行されない。</para>
+    /// </exception>
     public Task StepAsync(
         Func<CancellationToken, Task> step,
         Func<CancellationToken, Task> compensate,
@@ -95,25 +106,34 @@ public sealed class CompensationScope
             cancellationToken);
     }
 
-    internal int Count
+    // 実行の登録先を新しく用意する。呼び出し元の非同期メソッドが終わると、AsyncLocalの値は自動的に元に戻る
+    internal Frame Begin()
     {
-        get
+        var frame = new Frame();
+        _current.Value = frame;
+        return frame;
+    }
+
+    // 1回の実行で登録された補償処理。Handlerが並行して実行したステップも同じ実行に登録されるため、lockで守る
+    internal sealed class Frame
+    {
+        private readonly List<Func<CancellationToken, Task>> _compensations = [];
+
+        public void Add(Func<CancellationToken, Task> compensation)
         {
             lock (_compensations)
             {
-                return _compensations.Count;
+                _compensations.Add(compensation);
             }
         }
-    }
 
-    // start以降に登録された補償処理を取り除き、登録順に返す。入れ子の実行では、内側の実行が登録した分だけを扱うため
-    internal List<Func<CancellationToken, Task>> TakeFrom(int start)
-    {
-        lock (_compensations)
+        // 登録順のコピーを返す
+        public List<Func<CancellationToken, Task>> ToList()
         {
-            var taken = _compensations[start..];
-            _compensations.RemoveRange(start, taken.Count);
-            return taken;
+            lock (_compensations)
+            {
+                return [.. _compensations];
+            }
         }
     }
 }
