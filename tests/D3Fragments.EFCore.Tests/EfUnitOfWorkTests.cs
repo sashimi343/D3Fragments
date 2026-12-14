@@ -3,6 +3,7 @@ using D3Fragments.EFCore.DomainEvents;
 
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -42,7 +43,8 @@ public sealed class EfUnitOfWorkTests
         public Harness(
             Func<ChainEvent, CancellationToken, Task>? beforeCommit = null,
             Func<ChainEvent, CancellationToken, Task>? afterCommit = null,
-            IDomainEventDispatchStrategy? strategy = null)
+            IDomainEventDispatchStrategy? strategy = null,
+            Func<TestDbContext, CancellationToken, Task<IDbContextTransaction>>? beginTransaction = null)
         {
             _connection.Open();
             DbContext = CreateContext();
@@ -61,7 +63,10 @@ public sealed class EfUnitOfWorkTests
 
             var options = Options.Create(new D3FragmentsApplicationOptions());
             var dispatcher = new DomainEventDispatcher(_provider, NullLogger<DomainEventDispatcher>.Instance, options);
-            UnitOfWork = new EfUnitOfWork<TestDbContext>(DbContext, dispatcher, strategy ?? new ImmediateDispatchStrategy(dispatcher), Logger, options);
+            strategy ??= new ImmediateDispatchStrategy(dispatcher);
+            UnitOfWork = beginTransaction is null
+                ? new EfUnitOfWork<TestDbContext>(DbContext, dispatcher, strategy, Logger, options)
+                : new EfUnitOfWork<TestDbContext>(DbContext, dispatcher, strategy, Logger, options, ct => beginTransaction(DbContext, ct));
         }
 
         public TestDbContext DbContext { get; }
@@ -162,6 +167,24 @@ public sealed class EfUnitOfWorkTests
         await Assert.ThrowsAsync<DomainException>(() => harness.UnitOfWork.SaveChangesAsync(CancellationToken.None));
 
         Assert.Empty(await harness.SavedValuesAsync());
+    }
+
+    [Fact]
+    public async Task ExecuteInTransactionAsync_開始処理を渡した場合はそれでトランザクションを開始する()
+    {
+        using var cancellation = new CancellationTokenSource();
+        CancellationToken? passed = null;
+        await using var harness = new Harness(beginTransaction: (dbContext, ct) =>
+        {
+            passed = ct;
+            return dbContext.Database.BeginTransactionAsync(ct);
+        });
+        AddWithEvent(harness.DbContext, 1);
+
+        await harness.UnitOfWork.ExecuteInTransactionAsync(ct => harness.UnitOfWork.SaveChangesAsync(ct), cancellation.Token);
+
+        Assert.Equal(cancellation.Token, passed);
+        Assert.Equal([1], await harness.SavedValuesAsync());
     }
 
     [Fact]

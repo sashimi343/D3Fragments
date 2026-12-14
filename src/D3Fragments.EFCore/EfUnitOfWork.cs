@@ -39,7 +39,23 @@ public sealed class EfUnitOfWork<TContext>(
     // Commit前のディスパッチ済みで、Commit後の配信を待っているイベント
     private readonly HashSet<IDomainEvent> _pendingEvents = new(ReferenceEqualityComparer.Instance);
 
+    private readonly Func<CancellationToken, Task<IDbContextTransaction>>? _beginTransaction;
+
     private IDbContextTransaction? _transaction;
+
+    // D3Fragments.Testing.EFCore の TransactionalTestBase が、トランザクションをセーブポイントで再現するために使う。
+    // Testing.EFCore はこのパッケージと同じバージョンに依存を固定している。シグネチャを変えるときは Testing.EFCore も同じ変更で直すこと
+    internal EfUnitOfWork(
+        TContext dbContext,
+        IDomainEventDispatcher dispatcher,
+        IDomainEventDispatchStrategy dispatchStrategy,
+        ILogger<EfUnitOfWork<TContext>> logger,
+        IOptions<D3FragmentsApplicationOptions> options,
+        Func<CancellationToken, Task<IDbContextTransaction>> beginTransaction)
+        : this(dbContext, dispatcher, dispatchStrategy, logger, options)
+    {
+        _beginTransaction = beginTransaction;
+    }
 
     /// <inheritdoc />
     public async Task<int> SaveChangesAsync(CancellationToken cancellationToken)
@@ -69,7 +85,7 @@ public sealed class EfUnitOfWork<TContext>(
         }
 
         TResponse response;
-        var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        var transaction = await (_beginTransaction?.Invoke(cancellationToken) ?? dbContext.Database.BeginTransactionAsync(cancellationToken)).ConfigureAwait(false);
         await using (transaction.ConfigureAwait(false))
         {
             _transaction = transaction;
