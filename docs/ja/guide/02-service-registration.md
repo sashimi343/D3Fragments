@@ -87,6 +87,7 @@ services.AddD3FragmentsEFCore<TContext>(assemblies, configureDbContext);
 | `TContext` | `configureDbContext` の後に `UseD3Fragments(assemblies)` を適用した `DbContext`（`AddDbContext` で登録） | Scoped |
 | `IUnitOfWork` | `EfUnitOfWork<TContext>` | Scoped |
 | `IDomainEventDispatchStrategy` | `ImmediateDispatchStrategy` | Scoped |
+| `IPipelineBehavior<TRequest, TResponse>` | 再試行する execution strategy の中で `ITransactionalCommand` を実行する Behavior（[一時的な障害でやり直す](04-application/02-pipeline-and-transactions.md#一時的な障害でやり直す) を参照） | Scoped |
 | リポジトリのインターフェース | `assemblies` にある実装 | Scoped |
 
 `IDomainEventDispatchStrategy` は、Commit 後のハンドラにドメインイベントを配信する方法です。
