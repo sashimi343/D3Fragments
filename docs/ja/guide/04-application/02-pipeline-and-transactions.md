@@ -324,7 +324,7 @@ builder.Services.AddScoped(typeof(IPipelineBehavior<,>), typeof(LoggingBehavior<
 上の例では `Order` が 10 なので、標準の Behavior より外側で動きます。
 `AddD3FragmentsEFCore` が登録する Behavior は `Order` に 50 を使います。独自の Behavior では標準の Behavior と違う値を使ってください。
 `Order` を 100 から 200 の間にすると、`RetryOnConflictBehavior` の内側で動くため、やり直すたびに実行されます。
-再試行する execution strategy を設定した場合は、`Order` が 50 より大きい Behavior は、一時的な障害でやり直すたびにも実行されます（[一時的な障害でやり直す](#一時的な障害でやり直す)）。
+再試行する execution strategy を設定した場合は、`ITransactionalCommand` の Command では、`Order` が 50 より大きい Behavior は一時的な障害でやり直すたびにも実行されます（[一時的な障害でやり直す](#一時的な障害でやり直す)）。
 
 `next` を呼ぶと、Pipeline の次の処理（次の Behavior か Handler）が実行されます。
 

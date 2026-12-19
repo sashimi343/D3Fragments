@@ -324,7 +324,7 @@ The execution order is determined by the `Order` value, not by the DI registrati
 In the example above, `Order` is 10, so the behavior runs outside the built-in behaviors.
 The behavior registered by `AddD3FragmentsEFCore` uses 50 as its `Order`. Use a value that differs from those of the built-in behaviors for your own behaviors.
 If you set `Order` between 100 and 200, the behavior runs inside `RetryOnConflictBehavior`, so it runs again on each retry.
-When a retrying execution strategy is configured, a behavior whose `Order` is greater than 50 also runs again on each retry after a transient failure (see [Retrying on transient failures](#retrying-on-transient-failures)).
+When a retrying execution strategy is configured, for an `ITransactionalCommand` command, a behavior whose `Order` is greater than 50 also runs again on each retry after a transient failure (see [Retrying on transient failures](#retrying-on-transient-failures)).
 
 Calling `next` runs the next step of the pipeline (the next behavior or the handler).
 
