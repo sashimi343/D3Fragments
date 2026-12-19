@@ -21,7 +21,7 @@ D3Fragments では、開発者 (Kohei Kakimoto) の母国語である日本語�
 | 実装箇所・内容 | 言語 |
 |---|---|
 | ドキュメント (`docs/`、リポジトリ直下の `README` ) | 英語、日本語 |
-| public/protectedメンバに付与するXMLコメント | 英語、日本語 ( `xml-commenting` スキル参照) |
+| public/protectedメンバに付与するXMLコメント | 英語、日本語 ( `en-ja-xml-doc-comments` スキル参照) |
 | 例外メッセージ | 英語、日本語（`.resx`で言語別のリソースファイルを作成） |
 | GitHub Releasesのリリースノート | 英語（※リリースノートは単一の文書であるため、より多くの人が読める英語を採用する） |
 | Gitコミットメッセージ | 英語（※リリースノートの自動生成に使用するため） |
@@ -62,8 +62,27 @@ dotnet tool exec Sashimi343.Obrussa@1.* -- check     # テスト品質の静的�
 
 - 警告はエラーとして扱われる（`TreatWarningsAsErrors`）
 - パッケージ本体 (`src/`) におけるコンパイラ警告の握りつぶし (`#pragma warning disable ....`) は原則として禁止。技術的に不可避の場合は理由を説明し、ユーザの承認を得ること
-- public / protected な API の XML ドキュメントコメントは英語・日本語の両方で書く（`xml-commenting` スキル）。例外メッセージ等のリソースも `*.resx`（英語）と `*.ja.resx` の両方を更新する
+- public / protected な API の XML ドキュメントコメントは英語・日本語の両方で書く（`en-ja-xml-doc-comments` スキル）。例外メッセージ等のリソースも `*.resx`（英語）と `*.ja.resx` の両方を更新する
 - resx にエントリを追加・削除したら、対応する `*.Designer.cs` も手で更新する（`ResXFileCodeGenerator` は Visual Studio の中でしか動かず、CLI のビルドでは再生成されない）
-- アナライザの規則の追加・変更は `analyzer-rule` スキルの手順に従う（ドキュメントの更新も同じ変更で行う）
+- アナライザの規則の追加・変更は `d3fragments-analyzer-rule` スキルの手順に従う（ドキュメントの更新も同じ変更で行う）
 - アナライザ以外の機能のドキュメント（`docs/`）は機能実装時に適宜更新する
 - Pull Requestを作成する際は `.github/pull_request_template.md` のフォーマットに従うこと
+- ライブラリの機能（`src/` の公開 API、利用者から見た動作、アナライザの規則など）を追加・変更する方針は `d3fragments-design` スキルに従って検討する
+- 破壊的変更の場合は、コミットメッセージと Pull Request のタイトルの先頭に `[Breaking]` を付ける（暫定運用）
+
+## 変更時の検証
+
+- `src/` や `tests/` を変更した場合は、テストと `dotnet tool exec Sashimi343.Obrussa@1.* -- check` を実行する。ミューテーションテストは CI で実行されるため、ローカルでは必要な場合だけ実行する
+- アナライザや CI のチェックを追加・変更した場合は、わざと違反させ、警告や失敗になることも確かめる。確認用の変更は必ず元に戻す
+- アナライザを変更した場合は、ローカルで作ったパッケージを使ってデモアプリもビルドする（`dev-docs/for_library_maintainer.md` の「未公開の変更をデモアプリで確かめる」を参照）
+
+## 関連スキル
+
+| スキル | 内容 |
+|---|---|
+| `d3fragments-design` | ライブラリ機能の設計方針の検討手順と、参考にする OSS |
+| `d3fragments-analyzer-rule` | アナライザの規則（`DFRxxxx`）の追加・変更の手順 |
+| `en-ja-xml-doc-comments` | public / protected なメンバの XML コメント（英語・日本語）の書き方 |
+| `d3fragments-documenting` | 利用者向けドキュメント（`docs/`）の作成・更新の手順 |
+| `obrussa`（`obrussa` プラグイン） | テスト品質の計測と、足りないテストを追加する手順 |
+| `ponytail`（`ponytail` プラグイン） | 過剰な実装を避け、必要最小限で実現するための原則。`AGENTS.md` の決まりと食い違う場合は `AGENTS.md` を優先し、テスト・英日の XML コメント・リソース・ドキュメントは省略しない |

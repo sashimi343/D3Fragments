@@ -1,10 +1,10 @@
 ---
-name: documenting
+name: d3fragments-documenting
 description: >
   D3Fragments の利用者向け公開ドキュメント（`docs/{ja,en}/` の Markdown）を作成・更新する際の手順とルールを定義する。
   `docs/` のページを作成・修正するときのほか、`src/` の機能を追加・変更・削除し、ドキュメントへの影響を確認するときにも使う。
   「ドキュメントを書いて」「ガイドを更新して」「docs に追記して」と依頼されたら、スキル名を言わなくても使う。
-  XML ドキュメントコメント（`xml-commenting` の範囲）と、メンテナー向けの `dev-docs/` は対象外。
+  XML ドキュメントコメント（`en-ja-xml-doc-comments` の範囲）と、メンテナー向けの `dev-docs/` は対象外。
 ---
 
 # 公開ドキュメントの作成・更新
@@ -50,5 +50,5 @@ description: >
 
 - `/explain-before-shorten`: 日本語の説明を、口頭で伝わる文章にしてから短く整える（任意。再配布の可否を確認できないため、このリポジトリには含めない。配布元: https://zenn.dev/microsoft/articles/explain-before-shorten）
 - `/yomiyasu:yomiyasu`: AI が生成した日本語を推敲する（外部プラグイン。`.claude/settings.json` で依存プラグインとして定義している）
-- `/analyzer-rule`: アナライザの規則のページ（`docs/{ja,en}/analyzers/`）の構成と、更新が必要なファイルを定義する
-- `/xml-commenting`: API リファレンスの元になる XML ドキュメントコメントの記述ルールを定義する
+- `/d3fragments-analyzer-rule`: アナライザの規則のページ（`docs/{ja,en}/analyzers/`）の構成と、更新が必要なファイルを定義する
+- `/en-ja-xml-doc-comments`: API リファレンスの元になる XML ドキュメントコメントの記述ルールを定義する

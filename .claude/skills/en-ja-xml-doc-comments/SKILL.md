@@ -1,5 +1,5 @@
 ---
-name: xml-commenting
+name: en-ja-xml-doc-comments
 description: NuGetパッケージとして公開する C# クラスの XML ドキュメントコメント（`///`）を記述する際のルールを定義する。 src/ 以下の public/protected な型・メンバーのXMLコメントを作成または修正する際に参照する。
 ---
 
