@@ -163,7 +163,8 @@ builder.Services.AddD3FragmentsEFCore<AppDbContext>(
 > [!WARNING]
 > Commit の途中で接続が切れると、Commit が成功したかどうかが分かりません。
 > execution strategy は失敗したものとしてやり直すため、Commit が成功していた場合は、同じ変更が二重に保存されることがあります。
-> ID をアプリケーションで生成する（`UuidV7` など）と、二重の保存を一意制約の違反として検出できます。
+> やり直しでは Handler から実行し直すため、集約に自動で付く ID（`UuidV7`）は試行ごとに変わり、一意制約では二重の保存を検出できません。
+> 二重に保存されると困る Command は、呼び出し元が決めた ID（冪等キー）を Command に含め、処理済みかどうかを Handler で確かめてください。
 > ほかの対処方法は、EF Core のドキュメントの [Transaction commit failure and the idempotency issue](https://learn.microsoft.com/ef/core/miscellaneous/connection-resiliency#transaction-commit-failure-and-the-idempotency-issue) を参照してください。
 
 ## 外部の副作用を補償する
@@ -320,6 +321,7 @@ builder.Services.AddScoped(typeof(IPipelineBehavior<,>), typeof(LoggingBehavior<
 上の例では `Order` が 10 なので、標準の Behavior より外側で動きます。
 `AddD3FragmentsEFCore` が登録する Behavior は `Order` に 50 を使います。独自の Behavior では標準の Behavior と違う値を使ってください。
 `Order` を 100 から 200 の間にすると、`RetryOnConflictBehavior` の内側で動くため、やり直すたびに実行されます。
+再試行する execution strategy を設定した場合は、`Order` が 50 より大きい Behavior は、一時的な障害でやり直すたびにも実行されます（[一時的な障害でやり直す](#一時的な障害でやり直す)）。
 
 `next` を呼ぶと、Pipeline の次の処理（次の Behavior か Handler）が実行されます。
 

@@ -163,7 +163,8 @@ When no retrying execution strategy is configured (the default), the behavior do
 > [!WARNING]
 > When the connection drops during the commit, it is unknown whether the commit succeeded.
 > The execution strategy retries as if the commit failed, so if the commit actually succeeded, the same changes may be saved twice.
-> Generating IDs in the application (for example, `UuidV7`) lets you detect the duplicate save as a unique constraint violation.
+> A retry executes the command again from the handler, so the ID automatically assigned to an aggregate (`UuidV7`) changes in every attempt, and a unique constraint cannot detect the duplicate save.
+> For a command that must not be saved twice, include an ID decided by the caller (an idempotency key) in the command, and check in the handler whether it has already been processed.
 > For other approaches, see [Transaction commit failure and the idempotency issue](https://learn.microsoft.com/ef/core/miscellaneous/connection-resiliency#transaction-commit-failure-and-the-idempotency-issue) in the EF Core documentation.
 
 ## Compensating external side effects
@@ -320,6 +321,7 @@ The execution order is determined by the `Order` value, not by the DI registrati
 In the example above, `Order` is 10, so the behavior runs outside the built-in behaviors.
 The behavior registered by `AddD3FragmentsEFCore` uses 50 as its `Order`. Use a value that differs from those of the built-in behaviors for your own behaviors.
 If you set `Order` between 100 and 200, the behavior runs inside `RetryOnConflictBehavior`, so it runs again on each retry.
+When a retrying execution strategy is configured, a behavior whose `Order` is greater than 50 also runs again on each retry after a transient failure (see [Retrying on transient failures](#retrying-on-transient-failures)).
 
 Calling `next` runs the next step of the pipeline (the next behavior or the handler).
 

@@ -123,14 +123,8 @@ public sealed class EfUnitOfWork<TContext>(
             return operation(cancellationToken);
         }
 
-        return strategy.ExecuteAsync(
-            async ct =>
-            {
-                // やり直しが前の試行の変更を引き継がないようにする
-                DiscardChanges();
-                return await operation(ct).ConfigureAwait(false);
-            },
-            cancellationToken);
+        // 失敗した試行の変更は、Pipeline Behaviorと ExecuteInTransactionAsync が例外の時点で破棄している
+        return strategy.ExecuteAsync(operation, cancellationToken);
     }
 
     // 楽観ロックの競合をConcurrencyConflictOccurredExceptionに変換して保存する。RepositoryBaseの即時の操作の前の保存でも使う
