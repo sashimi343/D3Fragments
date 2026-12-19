@@ -159,6 +159,9 @@ builder.Services.AddD3FragmentsEFCore<AppDbContext>(
 > やり直すと、Handler と Commit 前のドメインイベントハンドラも、もう一度実行されます。
 > Handler が外部 API を呼ぶ場合は、やり直すたびに外部 API も呼ばれます。
 > [外部の副作用を補償する](#外部の副作用を補償する) の方法で、外部 API の呼び出しを補償処理と組にしてください。
+> `IIsolatedRequestExecutor` で実行した Command も、やり直すたびに改めて実行され、Commit されます。
+> 内側の Command は Commit 済みのため、補償処理では取り消せません。
+> 内側の Command は、冪等キーで処理済みかどうかを確かめるなどして、何度実行されても結果が変わらないようにしてください（[別のスコープで Command を実行する](#別のスコープで-command-を実行する)）。
 
 > [!WARNING]
 > Commit の途中で接続が切れると、Commit が成功したかどうかが分かりません。

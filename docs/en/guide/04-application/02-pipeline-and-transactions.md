@@ -159,6 +159,9 @@ When no retrying execution strategy is configured (the default), the behavior do
 > A retry executes the handler and the before-commit domain event handlers again.
 > When the handler calls an external API, the external API is called again on every retry.
 > Pair the external API calls with compensations as described in [Compensating external side effects](#compensating-external-side-effects).
+> A command executed through `IIsolatedRequestExecutor` is also executed and committed again on every retry.
+> The inner command has already been committed, so compensations cannot undo it.
+> Make the inner command produce the same result however many times it runs, for example by checking an idempotency key to find out whether it has already been processed (see [Executing a command in a separate scope](#executing-a-command-in-a-separate-scope)).
 
 > [!WARNING]
 > When the connection drops during the commit, it is unknown whether the commit succeeded.

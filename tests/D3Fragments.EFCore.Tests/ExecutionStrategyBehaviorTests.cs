@@ -179,7 +179,9 @@ public sealed class ExecutionStrategyBehaviorTests : IAsyncDisposable
         await using var provider = CreateServices(retryOnFailure: false);
         _interceptor.RemainingFailures = 1;
 
-        await Assert.ThrowsAnyAsync<Exception>(() => ExecuteAsync(provider, new AddEntityTransactionalCommand()));
+        var exception = await Assert.ThrowsAsync<DbUpdateException>(() => ExecuteAsync(provider, new AddEntityTransactionalCommand()));
+
+        Assert.IsType<TransientTestException>(exception.InnerException);
 
         Assert.Equal(1, _recorder.HandlerCalls);
         Assert.Equal(1, _recorder.Compensations);
