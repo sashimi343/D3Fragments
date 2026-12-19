@@ -67,3 +67,22 @@ dotnet tool exec Sashimi343.Obrussa@1.* -- check     # テスト品質の静的�
 - アナライザの規則の追加・変更は `analyzer-rule` スキルの手順に従う（ドキュメントの更新も同じ変更で行う）
 - アナライザ以外の機能のドキュメント（`docs/`）は機能実装時に適宜更新する
 - Pull Requestを作成する際は `.github/pull_request_template.md` のフォーマットに従うこと
+- ライブラリの機能（`src/` の公開 API、利用者から見た動作、アナライザの規則など）を追加・変更する方針は `d3fragments-design` スキルに従って検討する
+- 破壊的変更の場合は、コミットメッセージと Pull Request のタイトルの先頭に `[Breaking]` を付ける（暫定運用）
+
+## 変更時の検証
+
+- `src/` や `tests/` を変更した場合は、テストと `dotnet tool exec Sashimi343.Obrussa@1.* -- check` を実行する。ミューテーションテストは CI で実行されるため、ローカルでは必要な場合だけ実行する
+- アナライザや CI のチェックを追加・変更した場合は、わざと違反させ、警告や失敗になることも確かめる。確認用の変更は必ず元に戻す
+- アナライザを変更した場合は、ローカルで作ったパッケージを使ってデモアプリもビルドする（`dev-docs/for_library_maintainer.md` の「未公開の変更をデモアプリで確かめる」を参照）
+
+## 関連スキル
+
+| スキル | 内容 |
+|---|---|
+| `d3fragments-design` | ライブラリ機能の設計方針の検討手順と、参考にする OSS |
+| `analyzer-rule` | アナライザの規則（`DFRxxxx`）の追加・変更の手順 |
+| `xml-commenting` | public / protected なメンバの XML コメント（英語・日本語）の書き方 |
+| `documenting` | 利用者向けドキュメント（`docs/`）の作成・更新の手順 |
+| `obrussa`（`obrussa` プラグイン） | テスト品質の計測と、足りないテストを追加する手順 |
+| `ponytail`（`ponytail` プラグイン） | 過剰な実装を避け、必要最小限で実現するための原則。`AGENTS.md` の決まりと食い違う場合は `AGENTS.md` を優先し、テスト・英日の XML コメント・リソース・ドキュメントは省略しない |
