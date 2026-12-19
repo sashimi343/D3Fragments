@@ -170,6 +170,15 @@ When no retrying execution strategy is configured (the default), the behavior do
 > For a command that must not be saved twice, include an ID decided by the caller (an idempotency key) in the command, and check in the handler whether it has already been processed.
 > For other approaches, see [Transaction commit failure and the idempotency issue](https://learn.microsoft.com/ef/core/miscellaneous/connection-resiliency#transaction-commit-failure-and-the-idempotency-issue) in the EF Core documentation.
 
+> [!WARNING]
+> When another command is executed while an `ITransactionalCommand` command is running, the inner command is not retried on its own. This is because nested EF Core execution strategies do not retry on the inner level.
+>
+> - When it is executed from the handler or a before-commit domain event handler, the whole outer command is retried if the exception of the transient failure in the inner command propagates to the outer command. If you catch the exception along the way and continue, no retry is performed
+> - When it is executed from an after-commit domain event handler, the outer command is not retried either, because exceptions from the handler are logged and do not propagate to the caller
+>
+> When you implement your own `IDomainEventDispatchStrategy`, do not throw exceptions from `DispatchAfterCommitAsync`.
+> If it throws an exception of a transient failure, the already committed command may be executed again and its changes may be applied twice.
+
 ## Compensating external side effects
 
 A Command can fail after its handler has updated an external API (such as a payment service).

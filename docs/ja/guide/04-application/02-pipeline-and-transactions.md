@@ -170,6 +170,15 @@ builder.Services.AddD3FragmentsEFCore<AppDbContext>(
 > 二重に保存されると困る Command は、呼び出し元が決めた ID（冪等キー）を Command に含め、処理済みかどうかを Handler で確かめてください。
 > ほかの対処方法は、EF Core のドキュメントの [Transaction commit failure and the idempotency issue](https://learn.microsoft.com/ef/core/miscellaneous/connection-resiliency#transaction-commit-failure-and-the-idempotency-issue) を参照してください。
 
+> [!WARNING]
+> `ITransactionalCommand` の Command の実行中に別の Command を実行すると、内側の Command は単独ではやり直されません。EF Core の execution strategy は、入れ子になると内側ではやり直さないためです。
+>
+> - Handler や Commit 前のドメインイベントハンドラから実行した場合は、内側で起きた一時的な障害の例外が外側まで伝わると、外側の Command 全体をやり直します。途中で例外を catch して処理を続けると、やり直しは行われません
+> - Commit 後のドメインイベントハンドラから実行した場合は、外側の Command もやり直しません。ハンドラの例外はログに出力され、呼び出し元に伝わらないためです
+>
+> `IDomainEventDispatchStrategy` を独自に実装する場合は、`DispatchAfterCommitAsync` から例外をスローしないでください。
+> 一時的な障害の例外をスローすると、Commit 済みの Command がもう一度実行され、変更が二重に適用されることがあります。
+
 ## 外部の副作用を補償する
 
 Handler が外部 API（決済サービスなど）を更新した後で、Command が失敗することがあります。
