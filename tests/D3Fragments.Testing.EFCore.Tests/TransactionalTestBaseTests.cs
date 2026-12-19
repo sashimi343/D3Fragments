@@ -537,6 +537,36 @@ public sealed class TransactionalTestBaseTests(PostgreSqlFixture fixture)
     }
 
     [Fact]
+    public async Task UnitOfWork_トランザクションの中で保存した後に失敗した場合はイベントを集約に残す()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var order = Order.Place(TestData.Unique("retried"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => UnitOfWork.ExecuteInTransactionAsync<int>(
+            async ct =>
+            {
+                DbContext.Add(order);
+                await UnitOfWork.SaveChangesAsync(ct);
+                throw new InvalidOperationException();
+            },
+            cancellationToken));
+
+        DomainEventAssert.Raised<OrderPlaced>(order);
+
+        // 本番と同じく、失敗した後に同じ集約を保存し直すとイベントが発火する
+        await UnitOfWork.ExecuteInTransactionAsync(
+            ct =>
+            {
+                DbContext.Add(order);
+                return UnitOfWork.SaveChangesAsync(ct);
+            },
+            cancellationToken);
+
+        DomainEventAssert.Raised<OrderPlaced>(DispatchedEvents);
+        DomainEventAssert.NotRaised<OrderPlaced>(order);
+    }
+
+    [Fact]
     public async Task HandleEventAsync_例外の場合は変更を破棄して例外をスローする()
     {
         var before = TestData.Unique("before");

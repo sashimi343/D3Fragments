@@ -3,7 +3,6 @@ using System.Linq.Expressions;
 using D3Fragments.Application;
 using D3Fragments.EFCore;
 using D3Fragments.EFCore.DomainEvents;
-using D3Fragments.Testing.EFCore.Resources;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -54,7 +53,13 @@ public abstract class TransactionalTestBase<TDbContext, TFixture> : IAsyncLifeti
         ArgumentNullException.ThrowIfNull(fixture);
         Fixture = fixture;
         DbContext = fixture.CreateDbContext();
-        UnitOfWork = new SavepointUnitOfWork(DbContext, _dispatcher);
+        UnitOfWork = new EfUnitOfWork<TDbContext>(
+            DbContext,
+            _dispatcher,
+            new ImmediateDispatchStrategy(_dispatcher),
+            NullLogger<EfUnitOfWork<TDbContext>>.Instance,
+            Options.Create(new D3FragmentsApplicationOptions()),
+            ct => SavepointTransaction.BeginAsync(DbContext, ct));
     }
 
     /// <summary>
@@ -384,87 +389,5 @@ public abstract class TransactionalTestBase<TDbContext, TFixture> : IAsyncLifeti
         where TEntity : class
     {
         Assert.False(await DbContext.Set<TEntity>().AnyAsync(predicate, TestContext.Current.CancellationToken).ConfigureAwait(false));
-    }
-
-    // テストのトランザクションの中では新しいトランザクションを開始できないため、トランザクションをセーブポイントで再現する
-    private sealed class SavepointUnitOfWork : IUnitOfWork, IDomainEventDispatchStrategy
-    {
-        private const string SavepointName = "d3fragments_transactional_command";
-
-        private readonly TDbContext _dbContext;
-        private readonly SpyDomainEventDispatcher _dispatcher;
-        private readonly EfUnitOfWork<TDbContext> _inner;
-
-        // セーブポイントの中で保存したイベント。本番のCommit後と同じく、処理が成功してから配信する
-        private List<IDomainEvent>? _pendingEvents;
-
-        public SavepointUnitOfWork(TDbContext dbContext, SpyDomainEventDispatcher dispatcher)
-        {
-            _dbContext = dbContext;
-            _dispatcher = dispatcher;
-            _inner = new EfUnitOfWork<TDbContext>(
-                dbContext,
-                dispatcher,
-                this,
-                NullLogger<EfUnitOfWork<TDbContext>>.Instance,
-                Options.Create(new D3FragmentsApplicationOptions()));
-        }
-
-        public Task<int> SaveChangesAsync(CancellationToken cancellationToken) => _inner.SaveChangesAsync(cancellationToken);
-
-        public void DiscardChanges() => _inner.DiscardChanges();
-
-        public async Task<TResponse> ExecuteInTransactionAsync<TResponse>(
-            Func<CancellationToken, Task<TResponse>> action,
-            CancellationToken cancellationToken)
-        {
-            // 本番のEfUnitOfWorkと同じく入れ子を拒否する。許すと内側のセーブポイントと保留中のイベントで外側の状態を上書きしてしまう
-            if (_pendingEvents is not null)
-            {
-                throw new InvalidOperationException(ExceptionMessages.InvalidOperationException_TransactionAlreadyStarted);
-            }
-
-            var transaction = _dbContext.Database.CurrentTransaction!;
-            await transaction.CreateSavepointAsync(SavepointName, cancellationToken).ConfigureAwait(false);
-            _pendingEvents = [];
-            TResponse response;
-            try
-            {
-                response = await action(cancellationToken).ConfigureAwait(false);
-            }
-            catch
-            {
-                _pendingEvents = null;
-                _inner.DiscardChanges();
-                await transaction.RollbackToSavepointAsync(SavepointName, CancellationToken.None).ConfigureAwait(false);
-                throw;
-            }
-
-            var events = _pendingEvents;
-            _pendingEvents = null;
-            await DispatchAsync(events).ConfigureAwait(false);
-            return response;
-        }
-
-        public Task PrepareAsync(DbContext dbContext, IReadOnlyList<IDomainEvent> events, CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public Task DispatchAfterCommitAsync(IReadOnlyList<IDomainEvent> events, CancellationToken cancellationToken)
-        {
-            if (_pendingEvents is null)
-            {
-                return DispatchAsync(events);
-            }
-
-            _pendingEvents.AddRange(events);
-            return Task.CompletedTask;
-        }
-
-        private async Task DispatchAsync(IEnumerable<IDomainEvent> events)
-        {
-            foreach (var domainEvent in events)
-            {
-                await _dispatcher.DispatchAfterCommitAsync(domainEvent).ConfigureAwait(false);
-            }
-        }
     }
 }

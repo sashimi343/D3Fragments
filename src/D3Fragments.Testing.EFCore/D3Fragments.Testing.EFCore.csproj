@@ -3,7 +3,6 @@
   <PropertyGroup>
     <Description>Helpers for tests against a real database with Testcontainers and D3Fragments.EFCore.</Description>
     <PackageTags>$(PackageTags);testing;testcontainers;efcore</PackageTags>
-    <AppDesignerFolder>Resources</AppDesignerFolder>
   </PropertyGroup>
 
   <ItemGroup>
@@ -15,23 +14,19 @@
     <InternalsVisibleTo Include="D3Fragments.Testing.EFCore.Tests" />
   </ItemGroup>
 
+  <!-- D3Fragments.EFCore の internal API（EfUnitOfWork のコンストラクタ）を使うため、依存を同じバージョンに固定する。
+       ProjectReference には固定する指定がないため、pack が集めた依存のバージョンを [x.y.z] に書き換える -->
+  <Target Name="PinD3FragmentsEFCoreVersion" AfterTargets="_GetProjectReferenceVersions">
+    <ItemGroup>
+      <_ProjectReferencesWithVersions Condition="'%(Filename)' == 'D3Fragments.EFCore'">
+        <ProjectVersion>[%(ProjectVersion)]</ProjectVersion>
+      </_ProjectReferencesWithVersions>
+    </ItemGroup>
+  </Target>
+
   <ItemGroup>
     <PackageReference Include="Testcontainers" />
     <PackageReference Include="xunit.v3.extensibility.core" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <Compile Update="Resources\ExceptionMessages.Designer.cs">
-      <DesignTime>True</DesignTime>
-      <AutoGen>True</AutoGen>
-      <DependentUpon>ExceptionMessages.resx</DependentUpon>
-    </Compile>
-  </ItemGroup>
-  <ItemGroup>
-    <EmbeddedResource Update="Resources\ExceptionMessages.resx">
-      <Generator>ResXFileCodeGenerator</Generator>
-      <LastGenOutput>ExceptionMessages.Designer.cs</LastGenOutput>
-    </EmbeddedResource>
   </ItemGroup>
 
 </Project>

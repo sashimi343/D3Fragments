@@ -174,7 +174,7 @@ cd ../..
 dotnet tool exec Sashimi343.Obrussa@1.* -- mutation tests/D3Fragments.EFCore.Tests/StrykerOutput
 ```
 
-- Windows では Stryker が Visual Studio の MSBuild でプロジェクトを解析するため、.NET 11 SDK に対応した Visual Studio（MSBuild 18.11 以上）が必要
+- Windows では Stryker が Visual Studio の MSBuild でプロジェクトを解析するため、`global.json` の SDK が要求するバージョン以上の MSBuild を含む Visual Studio が必要（要求バージョンは SDK フォルダの `minimumMSBuildVersion` に書かれている。11.0.1xx では 18.11）
 - Stryker は bin を書き換えるため、実行後に通常のテストを行う前にビルドし直す
 - 複数のテストプロジェクトを指定するとき、未ビルドの状態だと Stryker の解析が時々失敗し、そのテストプロジェクトが黙って除外される。
   先に各テストプロジェクトを `dotnet build` しておく（CI も同じ）
