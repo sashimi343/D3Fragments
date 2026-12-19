@@ -1,5 +1,5 @@
 ---
-name: analyzer-rule
+name: d3fragments-analyzer-rule
 description: >
   D3Fragments.Analyzers にアナライザの規則（DFRxxxx）を追加・変更する手順と、更新が必要なファイルの一覧。
   「アナライザの規則を追加して」「DFR を作って」「警告を出すようにして」「既存の規則の検出範囲を変えて」と依頼されたら使う。
