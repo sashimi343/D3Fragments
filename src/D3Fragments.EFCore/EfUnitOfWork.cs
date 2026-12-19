@@ -28,7 +28,7 @@ public sealed class EfUnitOfWork<TContext>(
     IDomainEventDispatchStrategy dispatchStrategy,
     ILogger<EfUnitOfWork<TContext>> logger,
     IOptions<D3FragmentsApplicationOptions> options)
-    : IUnitOfWork
+    : IUnitOfWork, IExecutionStrategyRunner
     where TContext : DbContext
 {
     // Commit前のハンドラー同士がイベントを循環して発行した場合に無限ループさせないための上限
@@ -110,6 +110,21 @@ public sealed class EfUnitOfWork<TContext>(
         // トランザクションを破棄してから配信する。Commit後のハンドラーがトランザクション付きのCommandを実行できるようにするため
         await CompleteDomainEventsAsync().ConfigureAwait(false);
         return response;
+    }
+
+    // 再試行しないstrategy（既定）の場合は、そのまま実行して挙動を変えない
+    Task<TResponse> IExecutionStrategyRunner.ExecuteWithExecutionStrategyAsync<TResponse>(
+        Func<CancellationToken, Task<TResponse>> operation,
+        CancellationToken cancellationToken)
+    {
+        var strategy = dbContext.Database.CreateExecutionStrategy();
+        if (!strategy.RetriesOnFailure)
+        {
+            return operation(cancellationToken);
+        }
+
+        // 失敗した試行の変更は、Pipeline Behaviorと ExecuteInTransactionAsync が例外の時点で破棄している
+        return strategy.ExecuteAsync(operation, cancellationToken);
     }
 
     // 楽観ロックの競合をConcurrencyConflictOccurredExceptionに変換して保存する。RepositoryBaseの即時の操作の前の保存でも使う
