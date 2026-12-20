@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace D3Fragments.EFCore;
 
@@ -10,6 +11,7 @@ internal static class AggregateUpdateTracker
     {
         // Entries() は変更検出を行うため、プロパティ変更・子エンティティの追加削除がこの時点で状態に反映される
         var entries = context.ChangeTracker.Entries().ToList();
+        var principals = new PrincipalIndex(entries);
         var updated = new HashSet<IUpdateTrackable>(ReferenceEqualityComparer.Instance);
         foreach (var entry in entries)
         {
@@ -26,11 +28,11 @@ internal static class AggregateUpdateTracker
 
             // 別の集約へ移された子（外部キーが変わった子）は、移動元と移動先の両方の集約の変更として扱う
             EntityEntry?[] parents = entry.State == EntityState.Modified
-                ? [FindParent(entry, entries), FindParent(entry, entries, useOriginalValues: true)]
-                : [FindParent(entry, entries)];
+                ? [FindParent(entry, principals), FindParent(entry, principals, useOriginalValues: true)]
+                : [FindParent(entry, principals)];
             foreach (var parent in parents)
             {
-                if (FindAggregateRoot(parent, entries) is { State: EntityState.Unchanged or EntityState.Modified, Entity: IUpdateTrackable root })
+                if (FindAggregateRoot(parent, principals) is { State: EntityState.Unchanged or EntityState.Modified, Entity: IUpdateTrackable root })
                 {
                     updated.Add(root);
                 }
@@ -45,10 +47,10 @@ internal static class AggregateUpdateTracker
     }
 
     // parent から親をたどり、最初に見つかった集約ルートを返す
-    private static EntityEntry? FindAggregateRoot(EntityEntry? parent, List<EntityEntry> entries)
+    private static EntityEntry? FindAggregateRoot(EntityEntry? parent, PrincipalIndex principals)
     {
         var visited = new HashSet<EntityEntry>();
-        for (var current = parent; current is not null && visited.Add(current); current = FindParent(current, entries))
+        for (var current = parent; current is not null && visited.Add(current); current = FindParent(current, principals))
         {
             if (IsAggregateRoot(current.Entity.GetType()))
             {
@@ -60,9 +62,8 @@ internal static class AggregateUpdateTracker
 
     // 親側に子へのナビゲーションがある外部キー（または所有関係）を集約の構成とみなし、親のエントリを探す。
     // 他の集約をIDのみで参照する外部キー（親側にナビゲーションがない）はたどらない
-    // ponytail: 追跡中の全エントリを線形探索する。1回の保存で扱うエンティティ数が多くなり性能が問題になれば、キーで索引化する
     // useOriginalValues が true の場合は、変更前の外部キーの値で親を探す（別の集約へ移される前の親）
-    private static EntityEntry? FindParent(EntityEntry entry, List<EntityEntry> entries, bool useOriginalValues = false)
+    private static EntityEntry? FindParent(EntityEntry entry, PrincipalIndex principals, bool useOriginalValues = false)
     {
         foreach (var foreignKey in entry.Metadata.GetForeignKeys().Where(x => x.IsOwnership || x.PrincipalToDependent is not null))
         {
@@ -73,9 +74,7 @@ internal static class AggregateUpdateTracker
                 continue;
             }
 
-            var parent = entries.FirstOrDefault(candidate =>
-                foreignKey.PrincipalEntityType.IsAssignableFrom(candidate.Metadata)
-                && foreignKey.PrincipalKey.Properties.Select(p => candidate.CurrentValues[p]).SequenceEqual(keyValues));
+            var parent = principals.Find(foreignKey, keyValues);
             if (parent is not null)
             {
                 return parent;
@@ -94,5 +93,31 @@ internal static class AggregateUpdateTracker
             }
         }
         return false;
+    }
+
+    // 追跡中のエントリを、親になるエンティティ型とキーの組ごとに、キーの値で引けるようにする。
+    // 子の件数だけ全エントリを探索すると保存時間が件数の2乗で増えるため、必要になった組の索引を1回だけ作って使い回す
+    private sealed class PrincipalIndex(List<EntityEntry> entries)
+    {
+        private static readonly IEqualityComparer<object?[]> KeyValuesComparer = EqualityComparer<object?[]>.Create(
+            (x, y) => x!.SequenceEqual(y!),
+            x => x.Aggregate(0, HashCode.Combine));
+
+        private readonly Dictionary<(IEntityType, IKey), Dictionary<object?[], EntityEntry>> _indexes = [];
+
+        public EntityEntry? Find(IForeignKey foreignKey, object?[] keyValues)
+        {
+            var indexKey = (foreignKey.PrincipalEntityType, foreignKey.PrincipalKey);
+            if (!_indexes.TryGetValue(indexKey, out var index))
+            {
+                index = new(KeyValuesComparer);
+                foreach (var candidate in entries.Where(x => foreignKey.PrincipalEntityType.IsAssignableFrom(x.Metadata)))
+                {
+                    index.TryAdd([.. foreignKey.PrincipalKey.Properties.Select(p => candidate.CurrentValues[p])], candidate);
+                }
+                _indexes.Add(indexKey, index);
+            }
+            return index.GetValueOrDefault(keyValues);
+        }
     }
 }
