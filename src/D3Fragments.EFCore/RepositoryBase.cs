@@ -131,8 +131,8 @@ public abstract class RepositoryBase<TContext, TAggregate, TId>(TContext dbConte
     ///     <para xml:lang="ja">複数の集約を追加してその場で保存し（トランザクションはCommitしない）、変更追跡から外す。1つのCommandで大量の集約をページ単位で追加するときに、追跡中のエンティティを溜めないために使う。</para>
     /// </summary>
     /// <remarks>
-    ///     <para xml:lang="en">Child entities of the added aggregates are also saved and no longer tracked. Other tracked entities remain tracked, and their pending changes are saved together in the same way as <see cref="ExecuteImmediateAsync{T}"/>. If the command fails, the saved changes are rolled back with the transaction, under the same conditions as <see cref="ExecuteImmediateAsync{T}"/>.</para>
-    ///     <para xml:lang="ja">追加した集約の子エンティティも保存し、変更追跡から外す。それ以外の追跡中のエンティティは追跡されたまま残り、未保存の変更は<see cref="ExecuteImmediateAsync{T}"/>と同じ方法で一緒に保存する。Commandが失敗した場合、保存した変更は<see cref="ExecuteImmediateAsync{T}"/>と同じ条件でトランザクションとともにロールバックされる。</para>
+    ///     <para xml:lang="en">Child entities of the added aggregates are also saved and no longer tracked. If saving fails, the aggregates passed to this method are not tracked either. Other tracked entities remain tracked, and their pending changes are saved together in the same way as <see cref="ExecuteImmediateAsync{T}"/>. If the command fails, the saved changes are rolled back with the transaction, under the same conditions as <see cref="ExecuteImmediateAsync{T}"/>.</para>
+    ///     <para xml:lang="ja">追加した集約の子エンティティも保存し、変更追跡から外す。保存に失敗した場合も、渡した集約は変更追跡に残らない。それ以外の追跡中のエンティティは追跡されたまま残り、未保存の変更は<see cref="ExecuteImmediateAsync{T}"/>と同じ方法で一緒に保存する。Commandが失敗した場合、保存した変更は<see cref="ExecuteImmediateAsync{T}"/>と同じ条件でトランザクションとともにロールバックされる。</para>
     ///     <para xml:lang="en">Changes made to the passed instances after this method completes are not saved. Aggregates that have domain events are rejected because the events would not be dispatched after tracking stops.</para>
     ///     <para xml:lang="ja">このメソッドの完了後に、渡したインスタンスに加えた変更は保存されない。変更追跡を外すとドメインイベントが配信されなくなるため、ドメインイベントを持つ集約は受け付けない。</para>
     /// </remarks>
@@ -186,22 +186,28 @@ public abstract class RepositoryBase<TContext, TAggregate, TId>(TContext dbConte
         // 子エンティティも含めて、この追加で新しく追跡されたエントリだけを集める
         var addedEntries = new List<EntityEntry>();
         void OnTracked(object? sender, EntityTrackedEventArgs e) => addedEntries.Add(e.Entry);
-        DbContext.ChangeTracker.Tracked += OnTracked;
         try
         {
-            Set.AddRange(targets);
+            DbContext.ChangeTracker.Tracked += OnTracked;
+            try
+            {
+                Set.AddRange(targets);
+            }
+            finally
+            {
+                DbContext.ChangeTracker.Tracked -= OnTracked;
+            }
+
+            await EfUnitOfWork<TContext>.SaveChangesConvertingConflictAsync(DbContext, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
-            DbContext.ChangeTracker.Tracked -= OnTracked;
-        }
-
-        await EfUnitOfWork<TContext>.SaveChangesConvertingConflictAsync(DbContext, cancellationToken).ConfigureAwait(false);
-
-        // ChangeTracker.Clear() は他の集約の追跡まで消すため、1件ずつ外す
-        foreach (var entry in addedEntries)
-        {
-            entry.State = EntityState.Detached;
+            // 失敗した場合も外す。追加待ちのまま残すと、呼び出し元が例外を捕捉して続けたときに、次の保存でも同じ失敗を繰り返すため。
+            // ChangeTracker.Clear() は他の集約の追跡まで消すため、1件ずつ外す
+            foreach (var entry in addedEntries)
+            {
+                entry.State = EntityState.Detached;
+            }
         }
     }
 

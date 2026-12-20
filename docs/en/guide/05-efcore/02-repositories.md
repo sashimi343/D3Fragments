@@ -85,7 +85,7 @@ foreach (var page in userIds.Chunk(500))
 `AddRangeImmediateAsync` works as follows.
 
 - Like `ExecuteImmediateAsync`, it can only run within a transaction. The saved aggregates are rolled back under the same conditions as the changes that `ExecuteImmediateAsync` saves before its operation.
-- Child entities of the added aggregates are also saved and are no longer tracked.
+- Child entities of the added aggregates are also saved and are no longer tracked. If saving fails, the given aggregates are not tracked either.
 - Other tracked entities remain tracked. If they have pending changes, the changes are saved together with the aggregates.
 - If the given aggregates include one that has domain events or is already tracked, it throws `ArgumentException`. In this case, no aggregates are added. Use `Add` for aggregates whose domain events must be dispatched.
 

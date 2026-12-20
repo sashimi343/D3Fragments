@@ -103,7 +103,8 @@ public sealed class AddRangeImmediateTests : IDisposable
         Assert.Equal(surveys.Select(x => x.Id).Order(), saved.Select(x => x.Id).Order());
         Assert.All(saved, x => Assert.Equal(2, x.Questions.Count));
         Assert.All(saved.SelectMany(x => x.Questions), x => Assert.Single(x.Choices));
-        Assert.Equal(surveys[0].CreatedAt, saved.Single(x => x.Id == surveys[0].Id).CreatedAt);
+        var first = saved.Single(x => x.Id == surveys[0].Id);
+        Assert.Equal((surveys[0].CreatedAt, surveys[0].CreatedAt), (first.CreatedAt, first.UpdatedAt));
         Assert.All(saved, x => Assert.Equal(0, x.Version));
     }
 
@@ -150,6 +151,38 @@ public sealed class AddRangeImmediateTests : IDisposable
 
         await Assert.ThrowsAsync<ArgumentNullException>("aggregates", () =>
             new SurveyRepository(dbContext).AddAllAsync(null!, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task 要素にnullを含む場合はArgumentNullExceptionを送出し_1件も追加しない()
+    {
+        await using var dbContext = CreateContext();
+        await using var transaction = await dbContext.Database.BeginTransactionAsync(TestContext.Current.CancellationToken);
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            new SurveyRepository(dbContext).AddAllAsync([new Survey(), null!], TestContext.Current.CancellationToken));
+
+        Assert.Empty(dbContext.ChangeTracker.Entries());
+    }
+
+    [Fact]
+    public async Task 保存に失敗した場合も変更追跡に残らず_問題のない集約だけで追加し直せる()
+    {
+        await using var dbContext = CreateContext();
+        await using var transaction = await dbContext.Database.BeginTransactionAsync(TestContext.Current.CancellationToken);
+        var repository = new SurveyRepository(dbContext);
+        var saved = Survey.CreateWithQuestions();
+        await repository.AddAllAsync([saved], TestContext.Current.CancellationToken);
+        var survey = Survey.CreateWithQuestions();
+
+        // 保存済みの集約をもう一度追加し、主キーを重複させる
+        await Assert.ThrowsAsync<DbUpdateException>(() => repository.AddAllAsync([survey, saved], TestContext.Current.CancellationToken));
+        Assert.Empty(dbContext.ChangeTracker.Entries());
+
+        await repository.AddAllAsync([survey], TestContext.Current.CancellationToken);
+        Assert.Equal(2, await dbContext.Surveys.CountAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(4, await dbContext.Set<Question>().CountAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(4, await dbContext.Set<Choice>().CountAsync(TestContext.Current.CancellationToken));
     }
 
     [Fact]
