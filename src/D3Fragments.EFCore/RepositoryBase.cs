@@ -157,8 +157,8 @@ public abstract class RepositoryBase<TContext, TAggregate, TId>(TContext dbConte
     ///     <para xml:lang="ja"><paramref name="aggregates"/>に、すでに追跡されている集約またはドメインイベントを持つ集約が含まれる場合にスローされる。この場合、追加も保存も行わない。</para>
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    ///     <para xml:lang="en">Thrown when no transaction has been started on <see cref="DbContext"/>. Make the command implement <c>ITransactionalCommand</c>.</para>
-    ///     <para xml:lang="ja"><see cref="DbContext"/>でトランザクションが開始されていない場合にスローされる。Commandに<c>ITransactionalCommand</c>を実装すること。</para>
+    ///     <para xml:lang="en">Thrown when no transaction has been started on <see cref="DbContext"/>. Make the command implement <c>ITransactionalCommand</c>. Also thrown when different instances with the same ID are passed, or when another instance with the same ID is already tracked. In this case, do not catch the exception and continue, because subsequent operations on the same <see cref="DbContext"/> fail.</para>
+    ///     <para xml:lang="ja"><see cref="DbContext"/>でトランザクションが開始されていない場合にスローされる。Commandに<c>ITransactionalCommand</c>を実装すること。同じIDの別のインスタンスを渡した場合や、同じIDの別のインスタンスがすでに追跡されている場合にもスローされる。この場合は、同じ<see cref="DbContext"/>での以降の操作が失敗するため、例外を捕捉して処理を続けないこと。</para>
     /// </exception>
     /// <exception cref="ConcurrencyConflictOccurredException">
     ///     <para xml:lang="en">Thrown when saving the pending changes causes an optimistic concurrency conflict.</para>

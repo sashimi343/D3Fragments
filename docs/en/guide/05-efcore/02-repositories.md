@@ -88,6 +88,7 @@ foreach (var page in userIds.Chunk(500))
 - Child entities of the added aggregates are also saved and are no longer tracked. If saving fails, the given aggregates are not tracked either.
 - Other tracked entities remain tracked. If they have pending changes, the changes are saved together with the aggregates.
 - If the given aggregates include one that has domain events or is already tracked, it throws `ArgumentException`. In this case, no aggregates are added. Use `Add` for aggregates whose domain events must be dispatched.
+- If different instances with the same ID are given, or another instance with the same ID is already tracked, it throws `InvalidOperationException`. In this case, do not catch the exception and continue, because subsequent operations on the same `DbContext` fail. If the ID is not generated automatically, such as a product code, remove duplicates before passing the aggregates.
 
 Changes made to the passed aggregate instances after the call are not saved.
 To change them, get them again, for example with `FindAsync`.
