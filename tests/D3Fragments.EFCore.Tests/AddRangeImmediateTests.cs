@@ -41,9 +41,23 @@ internal sealed class Survey : AggregateRoot
     public void Raise(IDomainEvent domainEvent) => AddDomainEvent(domainEvent);
 }
 
+// 他の集約（Survey）をIDのみで参照する集約
+internal sealed class SurveyReport(UuidV7 surveyId) : AggregateRoot
+{
+    public UuidV7 SurveyId { get; private set; } = surveyId;
+
+    public string Memo { get; private set; } = string.Empty;
+
+    public void ChangeSurvey(UuidV7 surveyId) => SurveyId = surveyId;
+
+    public void ChangeMemo(string memo) => Memo = memo;
+}
+
 internal sealed class SurveyDbContext(DbContextOptions<SurveyDbContext> options) : D3DbContext(options)
 {
     public DbSet<Survey> Surveys => Set<Survey>();
+
+    public DbSet<SurveyReport> Reports => Set<SurveyReport>();
 
     public DbSet<Product> Products => Set<Product>();
 
@@ -51,6 +65,7 @@ internal sealed class SurveyDbContext(DbContextOptions<SurveyDbContext> options)
     {
         modelBuilder.Entity<Survey>().HasMany(x => x.Questions).WithOne().HasForeignKey("SurveyId").IsRequired();
         modelBuilder.Entity<Question>().HasMany(x => x.Choices).WithOne().HasForeignKey("QuestionId").IsRequired();
+        modelBuilder.Entity<SurveyReport>().HasOne<Survey>().WithMany().HasForeignKey(x => x.SurveyId).IsRequired();
     }
 }
 
@@ -130,6 +145,49 @@ public sealed class AddRangeImmediateTests : IDisposable
         await using var readContext = CreateContext();
         var saved = await readContext.Products.SingleAsync(TestContext.Current.CancellationToken);
         Assert.Equal((2, 2), (saved.Stock, saved.Version));
+    }
+
+    // EF Coreは既定で、追跡を外したエンティティを必須の外部キーで参照するエンティティも連鎖して外す
+    [Fact]
+    public async Task 追加した集約を参照する他の集約も追跡されたまま残り_その後の変更が保存される()
+    {
+        await using var dbContext = CreateContext();
+        await using var transaction = await dbContext.Database.BeginTransactionAsync(TestContext.Current.CancellationToken);
+        var survey = Survey.CreateWithQuestions();
+        var report = new SurveyReport(survey.Id);
+        dbContext.Reports.Add(report);
+
+        await new SurveyRepository(dbContext).AddAllAsync([survey], TestContext.Current.CancellationToken);
+
+        Assert.Same(report, Assert.Single(dbContext.ChangeTracker.Entries()).Entity);
+
+        report.ChangeMemo("changed");
+        await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var saved = await dbContext.Reports.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("changed", saved.Memo);
+    }
+
+    [Fact]
+    public async Task 保存に失敗した場合も_追加した集約を参照する他の集約の未保存の変更は残る()
+    {
+        await using var dbContext = CreateContext();
+        await using var transaction = await dbContext.Database.BeginTransactionAsync(TestContext.Current.CancellationToken);
+        var repository = new SurveyRepository(dbContext);
+        var saved = new Survey();
+        var report = new SurveyReport(saved.Id);
+        dbContext.Reports.Add(report);
+        await repository.AddAllAsync([saved], TestContext.Current.CancellationToken);
+        var survey = new Survey();
+        report.ChangeSurvey(survey.Id);
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => repository.AddAllAsync([survey, saved], TestContext.Current.CancellationToken));
+
+        var entry = Assert.Single(dbContext.ChangeTracker.Entries());
+        Assert.Equal((report, EntityState.Modified), (entry.Entity, entry.State));
+
+        await repository.AddAllAsync([survey], TestContext.Current.CancellationToken);
+        var savedReport = await dbContext.Reports.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(survey.Id, savedReport.SurveyId);
     }
 
     [Fact]

@@ -203,11 +203,27 @@ public abstract class RepositoryBase<TContext, TAggregate, TId>(TContext dbConte
         finally
         {
             // 失敗した場合も外す。追加待ちのまま残すと、呼び出し元が例外を捕捉して続けたときに、次の保存でも同じ失敗を繰り返すため。
-            // ChangeTracker.Clear() は他の集約の追跡まで消すため、1件ずつ外す
-            foreach (var entry in addedEntries)
+            StopTracking(addedEntries);
+        }
+    }
+
+    // ChangeTracker.Clear() は他の集約の追跡まで消すため、1件ずつ外す
+    private void StopTracking(List<EntityEntry> entries)
+    {
+        // 既定では、外したエンティティを必須の外部キーで参照する他の集約まで連鎖して外れるため、外す間だけ連鎖を止める
+        var changeTracker = DbContext.ChangeTracker;
+        var cascadeDeleteTiming = changeTracker.CascadeDeleteTiming;
+        changeTracker.CascadeDeleteTiming = CascadeTiming.Never;
+        try
+        {
+            foreach (var entry in entries)
             {
                 entry.State = EntityState.Detached;
             }
+        }
+        finally
+        {
+            changeTracker.CascadeDeleteTiming = cascadeDeleteTiming;
         }
     }
 
