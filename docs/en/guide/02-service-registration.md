@@ -87,6 +87,7 @@ It registers the following services.
 | `TContext` | The `DbContext`, with `UseD3Fragments(assemblies)` applied after `configureDbContext` (registered with `AddDbContext`) | Scoped |
 | `IUnitOfWork` | `EfUnitOfWork<TContext>` | Scoped |
 | `IDomainEventDispatchStrategy` | `ImmediateDispatchStrategy` | Scoped |
+| `IPipelineBehavior<TRequest, TResponse>` | A behavior that executes `ITransactionalCommand` commands within a retrying execution strategy (see [Retrying on transient failures](04-application/02-pipeline-and-transactions.md#retrying-on-transient-failures)) | Scoped |
 | Repository interfaces | Implementations in `assemblies` | Scoped |
 
 `IDomainEventDispatchStrategy` is how domain events are delivered to after-commit handlers.

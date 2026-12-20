@@ -19,6 +19,9 @@ Pipeline Behavior は、変更の保存やトランザクションなど、す�
 `RetryOnConflictBehavior` はトランザクションの外側で動くため、トランザクションごとやり直せます。
 `CompensationBehavior` はトランザクションの外側で動くため、Commit の失敗でも補償処理を呼び出せます。また、`RetryOnConflictBehavior` の内側で動くため、やり直す前に補償処理を呼び出せます。
 
+`AddD3FragmentsEFCore` は、これらより外側（`Order` は 50）で動く Behavior も登録します。
+この Behavior は再試行する execution strategy を設定したアプリで、`ITransactionalCommand` の Command を実行できるようにします（[一時的な障害でやり直す](#一時的な障害でやり直す)）。
+
 ## 変更の保存
 
 `UnitOfWorkBehavior` は、Handler が正常に終わった後に `IUnitOfWork.SaveChangesAsync` を1回呼びます。
@@ -129,6 +132,52 @@ builder.Services.AddD3FragmentsApplication(
     [typeof(AddPointsCommand).Assembly],
     options => options.MaxConflictRetryCount = 5);
 ```
+
+## 一時的な障害でやり直す
+
+接続断などの一時的な障害を検出する方法は DBMS によって違います。
+そのため、一時的な障害でのやり直しは EF Core の execution strategy で設定します。
+たとえば PostgreSQL（Npgsql）では、`EnableRetryOnFailure` を指定します。
+
+```csharp
+builder.Services.AddD3FragmentsEFCore<AppDbContext>(
+    [typeof(Order).Assembly],
+    db => db.UseNpgsql(connectionString, npgsql => npgsql.EnableRetryOnFailure()));
+```
+
+再試行する execution strategy を設定すると、Command は次のようにやり直されます。
+
+- `ITransactionalCommand` でない Command では、EF Core がクエリと `SaveChangesAsync` をそれぞれ単独でやり直します。Handler はやり直しません
+- `ITransactionalCommand` の Command では、Pipeline 全体を execution strategy の中で実行します。一時的な障害が起きると、変更を破棄し、補償処理を呼び出してから、トランザクションの開始から Commit まで（Handler と保存を含む）をやり直します
+- やり直しの回数、待ち時間、ログは execution strategy の設定に従います
+- `IRetryOnConflict` でもある場合、競合したときのやり直しは、一時的な障害でやり直した試行ごとに、改めて最大回数まで行います。そのため、Handler は最大で「(execution strategy のやり直し回数 + 1) × (`MaxConflictRetryCount` + 1)」回実行されます
+- `IUnitOfWork` を独自の実装に置き換えた場合は、`ITransactionalCommand` の Command を execution strategy の中で実行しません
+
+再試行する execution strategy を設定しない場合（既定）は、動作は変わりません。
+
+> [!WARNING]
+> やり直すと、Handler と Commit 前のドメインイベントハンドラも、もう一度実行されます。
+> Handler が外部 API を呼ぶ場合は、やり直すたびに外部 API も呼ばれます。
+> [外部の副作用を補償する](#外部の副作用を補償する) の方法で、外部 API の呼び出しを補償処理と組にしてください。
+> `IIsolatedRequestExecutor` で実行した Command も、やり直すたびに改めて実行され、Commit されます。
+> 内側の Command は Commit 済みのため、補償処理では取り消せません。
+> 内側の Command は、冪等キーで処理済みかどうかを確かめるなどして、何度実行されても結果が変わらないようにしてください（[別のスコープで Command を実行する](#別のスコープで-command-を実行する)）。
+
+> [!WARNING]
+> Commit の途中で接続が切れると、Commit が成功したかどうかが分かりません。
+> execution strategy は失敗したものとしてやり直すため、Commit が成功していた場合は、同じ変更が二重に保存されることがあります。
+> やり直しでは Handler から実行し直すため、集約に自動で付く ID（`UuidV7`）は試行ごとに変わり、一意制約では二重の保存を検出できません。
+> 二重に保存されると困る Command は、呼び出し元が決めた ID（冪等キー）を Command に含め、処理済みかどうかを Handler で確かめてください。
+> ほかの対処方法は、EF Core のドキュメントの [Transaction commit failure and the idempotency issue](https://learn.microsoft.com/ef/core/miscellaneous/connection-resiliency#transaction-commit-failure-and-the-idempotency-issue) を参照してください。
+
+> [!WARNING]
+> `ITransactionalCommand` の Command の実行中に別の Command を実行すると、内側の Command は単独ではやり直されません。EF Core の execution strategy は、入れ子になると内側ではやり直さないためです。
+>
+> - Handler や Commit 前のドメインイベントハンドラから実行した場合は、内側で起きた一時的な障害の例外が外側まで伝わると、外側の Command 全体をやり直します。途中で例外を catch して処理を続けると、やり直しは行われません
+> - Commit 後のドメインイベントハンドラから実行した場合は、外側の Command もやり直しません。ハンドラの例外はログに出力され、呼び出し元に伝わらないためです
+>
+> `IDomainEventDispatchStrategy` を独自に実装する場合は、`DispatchAfterCommitAsync` から例外をスローしないでください。
+> 一時的な障害の例外をスローすると、Commit 済みの Command がもう一度実行され、変更が二重に適用されることがあります。
 
 ## 外部の副作用を補償する
 
@@ -264,7 +313,7 @@ public sealed class LoggingBehavior<TRequest, TResponse>(ILogger<LoggingBehavior
     : IPipelineBehavior<TRequest, TResponse>
     where TRequest : IRequest<TResponse>
 {
-    public int Order => 50;
+    public int Order => 10;
 
     public async Task<TResponse> HandleAsync(TRequest request, RequestHandlerDelegate<TResponse> next, CancellationToken cancellationToken)
     {
@@ -281,8 +330,10 @@ builder.Services.AddScoped(typeof(IPipelineBehavior<,>), typeof(LoggingBehavior<
 ```
 
 実行順序は DI の登録順ではなく、`Order` の値で決まります。
-上の例では `Order` が 50 なので、標準の Behavior より外側で動きます。
+上の例では `Order` が 10 なので、標準の Behavior より外側で動きます。
+`AddD3FragmentsEFCore` が登録する Behavior は `Order` に 50 を使います。独自の Behavior では標準の Behavior と違う値を使ってください。
 `Order` を 100 から 200 の間にすると、`RetryOnConflictBehavior` の内側で動くため、やり直すたびに実行されます。
+再試行する execution strategy を設定した場合は、`ITransactionalCommand` の Command では、`Order` が 50 より大きい Behavior は一時的な障害でやり直すたびにも実行されます（[一時的な障害でやり直す](#一時的な障害でやり直す)）。
 
 `next` を呼ぶと、Pipeline の次の処理（次の Behavior か Handler）が実行されます。
 

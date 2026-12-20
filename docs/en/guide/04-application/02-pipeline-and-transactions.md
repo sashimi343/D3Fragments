@@ -19,6 +19,9 @@ Therefore, for a Command that uses `TransactionBehavior`, the save performed by 
 `RetryOnConflictBehavior` runs outside the transaction, so it can execute the whole transaction again.
 `CompensationBehavior` runs outside the transaction, so it can invoke compensations even when the commit fails. It also runs inside `RetryOnConflictBehavior`, so it can invoke compensations before a retry.
 
+`AddD3FragmentsEFCore` also registers a behavior that runs outside these behaviors (its `Order` is 50).
+This behavior lets an app that configures a retrying execution strategy execute `ITransactionalCommand` commands (see [Retrying on transient failures](#retrying-on-transient-failures)).
+
 ## Saving changes
 
 `UnitOfWorkBehavior` calls `IUnitOfWork.SaveChangesAsync` once after the handler completes successfully.
@@ -129,6 +132,52 @@ builder.Services.AddD3FragmentsApplication(
     [typeof(AddPointsCommand).Assembly],
     options => options.MaxConflictRetryCount = 5);
 ```
+
+## Retrying on transient failures
+
+How transient failures such as dropped connections are detected differs by DBMS.
+Therefore, retrying on transient failures is configured with an EF Core execution strategy.
+For example, with PostgreSQL (Npgsql), specify `EnableRetryOnFailure`.
+
+```csharp
+builder.Services.AddD3FragmentsEFCore<AppDbContext>(
+    [typeof(Order).Assembly],
+    db => db.UseNpgsql(connectionString, npgsql => npgsql.EnableRetryOnFailure()));
+```
+
+When a retrying execution strategy is configured, commands are retried as follows.
+
+- For a command that is not an `ITransactionalCommand`, EF Core retries each query and each `SaveChangesAsync` on its own. The handler is not executed again
+- For an `ITransactionalCommand` command, the whole pipeline is executed within the execution strategy. When a transient failure occurs, the changes are discarded, the compensations are invoked, and everything from the start of the transaction to the commit (including the handler and the save) is executed again
+- The number of retries, the delay between them, and the logging follow the settings of the execution strategy
+- When the command is also an `IRetryOnConflict`, conflict retries are performed again up to the maximum count in every attempt that the execution strategy makes. Therefore, the handler is executed at most "(retries of the execution strategy + 1) × (`MaxConflictRetryCount` + 1)" times
+- When `IUnitOfWork` is replaced with your own implementation, `ITransactionalCommand` commands are not executed within the execution strategy
+
+When no retrying execution strategy is configured (the default), the behavior does not change.
+
+> [!WARNING]
+> A retry executes the handler and the before-commit domain event handlers again.
+> When the handler calls an external API, the external API is called again on every retry.
+> Pair the external API calls with compensations as described in [Compensating external side effects](#compensating-external-side-effects).
+> A command executed through `IIsolatedRequestExecutor` is also executed and committed again on every retry.
+> The inner command has already been committed, so compensations cannot undo it.
+> Make the inner command produce the same result however many times it runs, for example by checking an idempotency key to find out whether it has already been processed (see [Executing a command in a separate scope](#executing-a-command-in-a-separate-scope)).
+
+> [!WARNING]
+> When the connection drops during the commit, it is unknown whether the commit succeeded.
+> The execution strategy retries as if the commit failed, so if the commit actually succeeded, the same changes may be saved twice.
+> A retry executes the command again from the handler, so the ID automatically assigned to an aggregate (`UuidV7`) changes in every attempt, and a unique constraint cannot detect the duplicate save.
+> For a command that must not be saved twice, include an ID decided by the caller (an idempotency key) in the command, and check in the handler whether it has already been processed.
+> For other approaches, see [Transaction commit failure and the idempotency issue](https://learn.microsoft.com/ef/core/miscellaneous/connection-resiliency#transaction-commit-failure-and-the-idempotency-issue) in the EF Core documentation.
+
+> [!WARNING]
+> When another command is executed while an `ITransactionalCommand` command is running, the inner command is not retried on its own. This is because nested EF Core execution strategies do not retry on the inner level.
+>
+> - When it is executed from the handler or a before-commit domain event handler, the whole outer command is retried if the exception of the transient failure in the inner command propagates to the outer command. If you catch the exception along the way and continue, no retry is performed
+> - When it is executed from an after-commit domain event handler, the outer command is not retried either, because exceptions from the handler are logged and do not propagate to the caller
+>
+> When you implement your own `IDomainEventDispatchStrategy`, do not throw exceptions from `DispatchAfterCommitAsync`.
+> If it throws an exception of a transient failure, the already committed command may be executed again and its changes may be applied twice.
 
 ## Compensating external side effects
 
@@ -264,7 +313,7 @@ public sealed class LoggingBehavior<TRequest, TResponse>(ILogger<LoggingBehavior
     : IPipelineBehavior<TRequest, TResponse>
     where TRequest : IRequest<TResponse>
 {
-    public int Order => 50;
+    public int Order => 10;
 
     public async Task<TResponse> HandleAsync(TRequest request, RequestHandlerDelegate<TResponse> next, CancellationToken cancellationToken)
     {
@@ -281,8 +330,10 @@ builder.Services.AddScoped(typeof(IPipelineBehavior<,>), typeof(LoggingBehavior<
 ```
 
 The execution order is determined by the `Order` value, not by the DI registration order.
-In the example above, `Order` is 50, so the behavior runs outside the built-in behaviors.
+In the example above, `Order` is 10, so the behavior runs outside the built-in behaviors.
+The behavior registered by `AddD3FragmentsEFCore` uses 50 as its `Order`. Use a value that differs from those of the built-in behaviors for your own behaviors.
 If you set `Order` between 100 and 200, the behavior runs inside `RetryOnConflictBehavior`, so it runs again on each retry.
+When a retrying execution strategy is configured, for an `ITransactionalCommand` command, a behavior whose `Order` is greater than 50 also runs again on each retry after a transient failure (see [Retrying on transient failures](#retrying-on-transient-failures)).
 
 Calling `next` runs the next step of the pipeline (the next behavior or the handler).
 
