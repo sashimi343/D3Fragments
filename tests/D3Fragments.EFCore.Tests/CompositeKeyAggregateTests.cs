@@ -60,20 +60,22 @@ public sealed class CompositeKeyAggregateTests : IDisposable
     private WarehouseDbContext CreateContext() =>
         new(new DbContextOptionsBuilder<WarehouseDbContext>().UseSqlite(_connection).Options);
 
-    [Fact]
-    public async Task 複合キーで参照する子エンティティの変更_その親の集約ルートのVersionだけが更新される()
+    // 両方を同時に変更すると、互いに取り違えても結果が同じになり検出できないため、1件ずつ変更する
+    [Theory]
+    [InlineData("a", "b")]
+    [InlineData("b", "a")]
+    public async Task 複合キーで参照する子エンティティの変更_その親の集約ルートのVersionだけが更新される(string region, string code)
     {
         await using (var dbContext = CreateContext())
         {
             var warehouses = await dbContext.Warehouses.Include(x => x.Shelves).ToListAsync(TestContext.Current.CancellationToken);
-            warehouses.Single(x => x is { Region: "a", Code: "b" }).Shelves[0].ChangeCapacity(5);
-            warehouses.Single(x => x is { Region: "b", Code: "a" }).Shelves[0].ChangeCapacity(5);
+            warehouses.Single(x => x.Region == region && x.Code == code).Shelves[0].ChangeCapacity(5);
             await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
         }
 
         await using var readContext = CreateContext();
         var saved = await readContext.Warehouses.ToListAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(4, saved.Count);
-        Assert.All(saved, x => Assert.Equal(x.Region != x.Code ? 1 : 0, x.Version));
+        var updated = Assert.Single(saved, x => x.Version != 0);
+        Assert.Equal((region, code, 1), (updated.Region, updated.Code, updated.Version));
     }
 }
