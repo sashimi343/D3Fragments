@@ -33,6 +33,10 @@ public interface IPipelineBehavior<in TRequest, TResponse>
     ///     <para xml:lang="en">Gets the execution order of this behavior. A behavior with a smaller value runs further to the outside of the pipeline. Determines pipeline order instead of DI registration order.</para>
     ///     <para xml:lang="ja">このBehaviorの実行順序を取得する。値が小さいBehaviorほどPipelineの外側で実行される。DI登録順ではなくこの値でPipelineの順序が決まる。</para>
     /// </summary>
+    /// <remarks>
+    ///     <para xml:lang="en">The value must be unique among the behaviors that apply to the same request. If it is not, <see cref="RequestExecutor{TRequest, TResponse}"/> throws <see cref="InvalidOperationException"/> when the request is executed.</para>
+    ///     <para xml:lang="ja">同じリクエストに適用されるBehaviorの間で、値が重複してはならない。重複している場合、リクエストの実行時に<see cref="RequestExecutor{TRequest, TResponse}"/>が<see cref="InvalidOperationException"/>をスローする。</para>
+    /// </remarks>
     int Order { get; }
 
     /// <summary>

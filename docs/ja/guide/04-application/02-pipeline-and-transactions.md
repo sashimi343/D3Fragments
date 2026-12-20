@@ -331,7 +331,11 @@ builder.Services.AddScoped(typeof(IPipelineBehavior<,>), typeof(LoggingBehavior<
 
 実行順序は DI の登録順ではなく、`Order` の値で決まります。
 上の例では `Order` が 10 なので、標準の Behavior より外側で動きます。
-`AddD3FragmentsEFCore` が登録する Behavior は `Order` に 50 を使います。独自の Behavior では標準の Behavior と違う値を使ってください。
+
+同じリクエストに適用される Behavior の間で `Order` が重複していると、リクエストの実行時に `InvalidOperationException` がスローされ、Behavior も Handler も実行されません。
+同じ Behavior を2回登録した場合も重複になります。
+標準の Behavior は 50（`AddD3FragmentsEFCore` が登録する Behavior）、100、150、200、300 を使うため、独自の Behavior では別の値を使ってください。
+
 `Order` を 100 から 200 の間にすると、`RetryOnConflictBehavior` の内側で動くため、やり直すたびに実行されます。
 再試行する execution strategy を設定した場合は、`ITransactionalCommand` の Command では、`Order` が 50 より大きい Behavior は一時的な障害でやり直すたびにも実行されます（[一時的な障害でやり直す](#一時的な障害でやり直す)）。
 

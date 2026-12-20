@@ -331,7 +331,11 @@ builder.Services.AddScoped(typeof(IPipelineBehavior<,>), typeof(LoggingBehavior<
 
 The execution order is determined by the `Order` value, not by the DI registration order.
 In the example above, `Order` is 10, so the behavior runs outside the built-in behaviors.
-The behavior registered by `AddD3FragmentsEFCore` uses 50 as its `Order`. Use a value that differs from those of the built-in behaviors for your own behaviors.
+
+If behaviors that apply to the same request have the same `Order`, an `InvalidOperationException` is thrown when the request is executed, and neither the behaviors nor the handler is executed.
+Registering the same behavior twice also counts as a duplicate.
+The built-in behaviors use 50 (the behavior registered by `AddD3FragmentsEFCore`), 100, 150, 200, and 300, so use other values for your own behaviors.
+
 If you set `Order` between 100 and 200, the behavior runs inside `RetryOnConflictBehavior`, so it runs again on each retry.
 When a retrying execution strategy is configured, for an `ITransactionalCommand` command, a behavior whose `Order` is greater than 50 also runs again on each retry after a transient failure (see [Retrying on transient failures](#retrying-on-transient-failures)).
 
