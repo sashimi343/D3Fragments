@@ -67,4 +67,7 @@
   <data name="InvalidOperationException_CompensationScopeOutsideRequest" xml:space="preserve">
     <value>CompensationScope.StepAsync must be called while a request is being executed through IRequestExecutor, so that CompensationBehavior can invoke the compensation when the request fails.</value>
   </data>
+  <data name="InvalidOperationException_DuplicatePipelineBehaviorOrder" xml:space="preserve">
+    <value>The pipeline behaviors applied to the request type {0} have the same Order value {1}: {2}. Use a different Order value for each behavior, and register each behavior only once.</value>
+  </data>
 </root>

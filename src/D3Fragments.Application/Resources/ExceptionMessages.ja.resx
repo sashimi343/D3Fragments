@@ -67,4 +67,7 @@
   <data name="InvalidOperationException_CompensationScopeOutsideRequest" xml:space="preserve">
     <value>CompensationScope.StepAsync は、IRequestExecutor でリクエストを実行している間に呼び出してください。リクエストが失敗したときに CompensationBehavior が補償処理を呼び出せるようにするためです。</value>
   </data>
+  <data name="InvalidOperationException_DuplicatePipelineBehaviorOrder" xml:space="preserve">
+    <value>リクエスト型 {0} に適用される Pipeline Behavior の Order の値 {1} が重複しています: {2}。Behavior ごとに異なる Order の値を使い、同じ Behavior は1回だけ登録してください。</value>
+  </data>
 </root>

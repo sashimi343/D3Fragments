@@ -79,6 +79,15 @@ namespace D3Fragments.Application.Resources {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to The pipeline behaviors applied to the request type {0} have the same Order value {1}: {2}. Use a different Order value for each behavior, and register each behavior only once..
+        /// </summary>
+        internal static string InvalidOperationException_DuplicatePipelineBehaviorOrder {
+            get {
+                return ResourceManager.GetString("InvalidOperationException_DuplicatePipelineBehaviorOrder", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to The request type {0} must implement exactly one of ICommand&lt;TResponse&gt; and IQuery&lt;TResponse&gt;..
         /// </summary>
         internal static string InvalidOperationException_RequestMustBeCommandOrQuery {
