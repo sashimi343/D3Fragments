@@ -19,7 +19,7 @@ builder.Services.AddD3FragmentsEFCore<BasicWebAppDbContext>(
     options => options.UseSqlite(connectionString));
 
 // Presentation layer: error responses, JSON converter for value objects
-builder.Services.AddD3FragmentsAspNetCore();
+builder.Services.AddD3FragmentsAspNetCore(options => options.HandleDomainException = true);
 
 var app = builder.Build();
 

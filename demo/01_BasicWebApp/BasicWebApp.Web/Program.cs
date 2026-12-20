@@ -66,7 +66,8 @@ builder.Services.AddD3FragmentsApplication([typeof(BasicWebApp.Application.Books
 builder.Services.AddD3FragmentsEFCore<BasicWebAppDbContext>(
     [typeof(MemberType).Assembly, typeof(BookRepository).Assembly],
     config => config.UseSqlite(connectionString));
-builder.Services.AddD3FragmentsAspNetCore();
+// Convert DomainException thrown by the API to ProblemDetails (pages handle it themselves)
+builder.Services.AddD3FragmentsAspNetCore(options => options.HandleDomainException = true);
 
 var app = builder.Build();
 
