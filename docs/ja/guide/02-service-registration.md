@@ -118,7 +118,8 @@ services.AddD3FragmentsAspNetCore(configure: null);
 - `DomainException` を Problem Details 応答に変換する例外ハンドラ（`IExceptionHandler`）
 - 値オブジェクトの JSON コンバーター（`ValueObjectJsonConverterFactory`）。Minimal API の `JsonOptions` と MVC の `JsonOptions` の両方に追加する
 
-例外ハンドラを有効にするには、`app.UseExceptionHandler()` を呼びます。
+例外ハンドラは既定では `DomainException` を変換しません。
+変換するには、`HandleDomainException` を `true` にして `app.UseExceptionHandler()` を呼びます（[エラー応答](06-aspnetcore/01-error-responses.md) を参照）。
 型安全な列挙型の JSON コンバーターは登録しません（[型安全な列挙型](03-domain/03-type-safe-enum.md) を参照）。
 
 ## AddD3FragmentsStores

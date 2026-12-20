@@ -118,7 +118,8 @@ It registers the following:
 - An exception handler (`IExceptionHandler`) that converts `DomainException` into Problem Details responses
 - The JSON converter for value objects (`ValueObjectJsonConverterFactory`), added to both the Minimal API `JsonOptions` and the MVC `JsonOptions`
 
-To enable the exception handler, call `app.UseExceptionHandler()`.
+By default, the exception handler does not convert `DomainException`.
+To convert it, set `HandleDomainException` to `true` and call `app.UseExceptionHandler()` (see [Error responses](06-aspnetcore/01-error-responses.md)).
 The JSON converter for type-safe enums is not registered (see [Type-safe enums](03-domain/03-type-safe-enum.md)).
 
 ## AddD3FragmentsStores

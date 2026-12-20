@@ -15,7 +15,7 @@ The extension methods that perform the cookie side of ASP.NET Core Identity (nam
 ## Service registration
 
 ```csharp
-builder.Services.AddD3FragmentsAspNetCore();
+builder.Services.AddD3FragmentsAspNetCore(options => options.HandleDomainException = true);
 
 var app = builder.Build();
 
@@ -23,6 +23,7 @@ app.UseExceptionHandler();
 ```
 
 `AddD3FragmentsAspNetCore` registers an exception handler that converts `DomainException` into Problem Details responses, the JSON converter for value objects, and so on.
-To enable the exception handler, call `app.UseExceptionHandler()`.
+By default, the exception handler does not convert `DomainException`.
+To convert it, for example in a Web API, set `HandleDomainException` to `true` as shown above and call `app.UseExceptionHandler()`.
 Exceptions other than `DomainException` are left to the standard ASP.NET Core exception handling.
 See [Service registration](../02-service-registration.md) for the list of registered services.

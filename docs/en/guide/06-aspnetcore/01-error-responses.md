@@ -8,8 +8,29 @@ It converts the following two:
 
 ## Converting DomainException
 
-When you call `AddD3FragmentsAspNetCore` and enable `app.UseExceptionHandler()`, a `DomainException` thrown out of an endpoint is converted into an error response.
+When you set `HandleDomainException` to `true` and call `app.UseExceptionHandler()`, a `DomainException` thrown out of an endpoint is converted into an error response.
 Endpoints do not need to catch the exception.
+
+```csharp
+builder.Services.AddD3FragmentsAspNetCore(options => options.HandleDomainException = true);
+
+var app = builder.Build();
+
+app.UseExceptionHandler();
+```
+
+The default of `HandleDomainException` is `false`, which leaves `DomainException` to the standard ASP.NET Core exception handling.
+In an application that returns web pages, you can show an error page by leaving it `false` and calling `app.UseExceptionHandler("/Error")`.
+The status code is then 500 regardless of the error type.
+
+> [!IMPORTANT]
+> In v0.5 and earlier, `DomainException` was always converted.
+> If you update a Web API to v0.6 or later without setting `HandleDomainException`, errors that returned 404, 409, and so on become 500.
+
+This setting applies to the whole application.
+When it is `true`, a `DomainException` thrown in a web page also becomes a Problem Details response.
+
+For example, suppose you define the following endpoint:
 
 ```csharp
 app.MapGet("/books/{id}", (UuidV7 id, IRequestExecutor<GetBookQuery, BookDto> executor, CancellationToken cancellationToken) =>
@@ -78,6 +99,7 @@ builder.Services.AddD3FragmentsAspNetCore(options =>
 
 | Property | Description | Default |
 |---|---|---|
+| `HandleDomainException` | Whether an unhandled `DomainException` is converted into an error response. It does not affect the conversion of a failed `Result` | `false` |
 | `StatusCodeMap` | A map from `ErrorType` to HTTP status codes. An `ErrorType` not in the map becomes 400 | See the table in [Result and errors](../03-domain/04-result-and-errors.md) |
 | `ErrorCodeKey` | The name of the member that holds the error code | `errorCode` |
 

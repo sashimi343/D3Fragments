@@ -15,6 +15,20 @@ public sealed class DomainProblemDetailsOptions
     public const string DefaultErrorCodeKey = "errorCode";
 
     /// <summary>
+    ///     <para xml:lang="en">Gets or sets a value indicating whether an unhandled <see cref="DomainException"/> is converted into a Problem Details response.</para>
+    ///     <para xml:lang="ja">捕捉されなかった<see cref="DomainException"/>をProblem Details応答へ変換するかどうかを取得または設定する。</para>
+    /// </summary>
+    /// <value>
+    ///     <para xml:lang="en"><see langword="true"/> to convert the exception; <see langword="false"/> to leave it to the standard exception handling, such as an error page. The default is <see langword="false"/>.</para>
+    ///     <para xml:lang="ja">変換する場合は<see langword="true"/>。エラーページなどの標準の例外処理に委ねる場合は<see langword="false"/>。既定値は<see langword="false"/>。</para>
+    /// </value>
+    /// <remarks>
+    ///     <para xml:lang="en">The conversion also requires a call to <c>app.UseExceptionHandler()</c>. This property does not affect the conversion of a failed <see cref="Result"/> by <see cref="ResultHttpExtensions"/>.</para>
+    ///     <para xml:lang="ja">変換するには<c>app.UseExceptionHandler()</c>の呼び出しも必要である。このプロパティは、<see cref="ResultHttpExtensions"/>による失敗した<see cref="Result"/>の変換には影響しない。</para>
+    /// </remarks>
+    public bool HandleDomainException { get; set; }
+
+    /// <summary>
     ///     <para xml:lang="en">Gets the mapping from <see cref="ErrorType"/> to an HTTP status code. Entries can be added or overwritten.</para>
     ///     <para xml:lang="ja"><see cref="ErrorType"/>からHTTPステータスコードへの対応表を取得する。要素は追加・上書きできる。</para>
     /// </summary>

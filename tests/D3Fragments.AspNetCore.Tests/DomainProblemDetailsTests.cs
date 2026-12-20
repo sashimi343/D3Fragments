@@ -25,7 +25,7 @@ public class DomainProblemDetailsTests
     [Fact]
     public async Task DomainException_既定の対応表とerrorCodeキーでProblemDetailsに変換される()
     {
-        var context = CreateContext();
+        var context = CreateContext(o => o.HandleDomainException = true);
         var handler = context.RequestServices.GetServices<IExceptionHandler>().Single();
         var exception = new DomainException([Error.InvalidState("first", code: "E001"), Error.Validation("second")]);
 
@@ -42,9 +42,25 @@ public class DomainProblemDetailsTests
     }
 
     [Fact]
+    public async Task DomainException_既定では応答もログも出力せず標準の例外処理に任せる()
+    {
+        var logs = new RecordingLoggerProvider();
+        var services = new ServiceCollection().AddLogging(x => x.AddProvider(logs)).AddD3FragmentsAspNetCore().BuildServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = services, Response = { Body = new MemoryStream() } };
+        var handler = services.GetServices<IExceptionHandler>().Single();
+
+        var handled = await handler.TryHandleAsync(context, new DomainException(ErrorType.Conflict, "conflict"), CancellationToken.None);
+
+        Assert.False(handled);
+        Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
+        Assert.Equal(0, context.Response.Body.Length);
+        Assert.Empty(logs.Entries);
+    }
+
+    [Fact]
     public async Task DomainException以外は処理しない()
     {
-        var context = CreateContext();
+        var context = CreateContext(o => o.HandleDomainException = true);
         var handler = context.RequestServices.GetServices<IExceptionHandler>().Single();
 
         Assert.False(await handler.TryHandleAsync(context, new InvalidOperationException(), CancellationToken.None));
@@ -174,7 +190,7 @@ public class DomainProblemDetailsTests
     public async Task DomainException_種類を含めてInformationでログに出力する()
     {
         var logs = new RecordingLoggerProvider();
-        var services = new ServiceCollection().AddLogging(x => x.AddProvider(logs)).AddD3FragmentsAspNetCore().BuildServiceProvider();
+        var services = new ServiceCollection().AddLogging(x => x.AddProvider(logs)).AddD3FragmentsAspNetCore(o => o.HandleDomainException = true).BuildServiceProvider();
         var context = new DefaultHttpContext { RequestServices = services, Response = { Body = new MemoryStream() } };
         var handler = services.GetServices<IExceptionHandler>().Single();
 

@@ -217,7 +217,7 @@ builder.Services.AddD3FragmentsEFCore<LibraryDbContext>(
     options => options.UseSqlite("Data Source=library.db"));
 
 // Convert DomainException into Problem Details responses
-builder.Services.AddD3FragmentsAspNetCore();
+builder.Services.AddD3FragmentsAspNetCore(options => options.HandleDomainException = true);
 
 var app = builder.Build();
 
