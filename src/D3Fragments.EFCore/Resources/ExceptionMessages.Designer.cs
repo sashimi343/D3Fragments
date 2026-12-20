@@ -181,5 +181,23 @@ namespace D3Fragments.EFCore.Resources {
                 return ResourceManager.GetString("InvalidOperationException_ConventionsNotApplied", resourceCulture);
             }
         }
+
+        /// <summary>
+        ///   An aggregate that is already tracked cannot be added immediately. Pass only new aggregates that have not been added to the repository. に類似しているローカライズされた文字列を検索します。
+        /// </summary>
+        internal static string ArgumentException_ImmediateAddAlreadyTracked {
+            get {
+                return ResourceManager.GetString("ArgumentException_ImmediateAddAlreadyTracked", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   An aggregate that has domain events cannot be added immediately, because the events would not be dispatched. Use Add instead. に類似しているローカライズされた文字列を検索します。
+        /// </summary>
+        internal static string ArgumentException_ImmediateAddHasDomainEvents {
+            get {
+                return ResourceManager.GetString("ArgumentException_ImmediateAddHasDomainEvents", resourceCulture);
+            }
+        }
     }
 }

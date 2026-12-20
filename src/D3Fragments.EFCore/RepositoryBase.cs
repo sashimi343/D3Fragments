@@ -1,10 +1,11 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 
 namespace D3Fragments.EFCore;
 
 /// <summary>
-///     <para xml:lang="en">Base class for EF Core implementations of <see cref="IRepository{TAggregate, TId}"/>. Methods only change the tracked state of <typeparamref name="TContext"/>; saving is done by the Unit of Work. The only exception is <see cref="ExecuteImmediateAsync{T}"/>, which saves pending changes without committing them.</para>
-///     <para xml:lang="ja"><see cref="IRepository{TAggregate, TId}"/>のEF Core実装の基底クラス。各メソッドは<typeparamref name="TContext"/>の追跡状態を変更するのみで、保存はUnit of Workが行う。例外は<see cref="ExecuteImmediateAsync{T}"/>のみで、未保存の変更をCommitせずに保存する。</para>
+///     <para xml:lang="en">Base class for EF Core implementations of <see cref="IRepository{TAggregate, TId}"/>. Methods only change the tracked state of <typeparamref name="TContext"/>; saving is done by the Unit of Work. The only exceptions are <see cref="ExecuteImmediateAsync{T}"/> and <see cref="AddRangeImmediateAsync"/>, which save pending changes without committing them.</para>
+///     <para xml:lang="ja"><see cref="IRepository{TAggregate, TId}"/>のEF Core実装の基底クラス。各メソッドは<typeparamref name="TContext"/>の追跡状態を変更するのみで、保存はUnit of Workが行う。例外は<see cref="ExecuteImmediateAsync{T}"/>と<see cref="AddRangeImmediateAsync"/>のみで、未保存の変更をCommitせずに保存する。</para>
 /// </summary>
 /// <remarks>
 ///     <para xml:lang="en">Aggregates must be loaded with change tracking enabled. Changes to an aggregate loaded with <c>AsNoTracking()</c> are silently lost. To load child entities, override <see cref="AggregateQuery"/> (e.g. with <c>Include</c>) and use it in custom query methods as well.</para>
@@ -119,15 +120,98 @@ public abstract class RepositoryBase<TContext, TAggregate, TId>(TContext dbConte
     protected async Task<T> ExecuteImmediateAsync<T>(Func<CancellationToken, Task<T>> operation, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(operation);
+        ThrowIfOutsideTransaction();
 
+        await EfUnitOfWork<TContext>.SaveChangesConvertingConflictAsync(DbContext, cancellationToken).ConfigureAwait(false);
+        return await operation(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    ///     <para xml:lang="en">Adds aggregates, saves them immediately without committing the transaction, and stops tracking them. Use it to add a large number of aggregates page by page in one command without accumulating tracked entities.</para>
+    ///     <para xml:lang="ja">複数の集約を追加してその場で保存し（トランザクションはCommitしない）、変更追跡から外す。1つのCommandで大量の集約をページ単位で追加するときに、追跡中のエンティティを溜めないために使う。</para>
+    /// </summary>
+    /// <remarks>
+    ///     <para xml:lang="en">Child entities of the added aggregates are also saved and no longer tracked. Other tracked entities remain tracked, and their pending changes are saved together in the same way as <see cref="ExecuteImmediateAsync{T}"/>. If the command fails, the saved changes are rolled back with the transaction, under the same conditions as <see cref="ExecuteImmediateAsync{T}"/>.</para>
+    ///     <para xml:lang="ja">追加した集約の子エンティティも保存し、変更追跡から外す。それ以外の追跡中のエンティティは追跡されたまま残り、未保存の変更は<see cref="ExecuteImmediateAsync{T}"/>と同じ方法で一緒に保存する。Commandが失敗した場合、保存した変更は<see cref="ExecuteImmediateAsync{T}"/>と同じ条件でトランザクションとともにロールバックされる。</para>
+    ///     <para xml:lang="en">Changes made to the passed instances after this method completes are not saved. Aggregates that have domain events are rejected because the events would not be dispatched after tracking stops.</para>
+    ///     <para xml:lang="ja">このメソッドの完了後に、渡したインスタンスに加えた変更は保存されない。変更追跡を外すとドメインイベントが配信されなくなるため、ドメインイベントを持つ集約は受け付けない。</para>
+    /// </remarks>
+    /// <param name="aggregates">
+    ///     <para xml:lang="en">The aggregates to add. They must not be tracked yet and must not have domain events.</para>
+    ///     <para xml:lang="ja">追加する集約。まだ追跡されておらず、ドメインイベントを持たないこと。</para>
+    /// </param>
+    /// <param name="cancellationToken">
+    ///     <para xml:lang="en">A token to cancel the operation.</para>
+    ///     <para xml:lang="ja">操作をキャンセルするためのトークン。</para>
+    /// </param>
+    /// <returns>
+    ///     <para xml:lang="en">A task that represents the asynchronous operation.</para>
+    ///     <para xml:lang="ja">非同期操作を表すタスク。</para>
+    /// </returns>
+    /// <exception cref="ArgumentNullException">
+    ///     <para xml:lang="en">Thrown when <paramref name="aggregates"/> is null or contains null.</para>
+    ///     <para xml:lang="ja"><paramref name="aggregates"/>がnullの場合、またはnullを含む場合にスローされる。</para>
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    ///     <para xml:lang="en">Thrown when <paramref name="aggregates"/> contains an aggregate that is already tracked or has domain events. Nothing is added or saved in this case.</para>
+    ///     <para xml:lang="ja"><paramref name="aggregates"/>に、すでに追跡されている集約またはドメインイベントを持つ集約が含まれる場合にスローされる。この場合、追加も保存も行わない。</para>
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    ///     <para xml:lang="en">Thrown when no transaction has been started on <see cref="DbContext"/>. Make the command implement <c>ITransactionalCommand</c>.</para>
+    ///     <para xml:lang="ja"><see cref="DbContext"/>でトランザクションが開始されていない場合にスローされる。Commandに<c>ITransactionalCommand</c>を実装すること。</para>
+    /// </exception>
+    /// <exception cref="ConcurrencyConflictOccurredException">
+    ///     <para xml:lang="en">Thrown when saving the pending changes causes an optimistic concurrency conflict.</para>
+    ///     <para xml:lang="ja">未保存の変更の保存で楽観ロックの競合が発生した場合にスローされる。</para>
+    /// </exception>
+    protected async Task AddRangeImmediateAsync(IEnumerable<TAggregate> aggregates, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(aggregates);
+        ThrowIfOutsideTransaction();
+
+        var targets = aggregates.ToList();
+        foreach (var aggregate in targets)
+        {
+            if (DbContext.Entry(aggregate).State != EntityState.Detached)
+            {
+                throw new ArgumentException(ExceptionMessages.ArgumentException_ImmediateAddAlreadyTracked, nameof(aggregates));
+            }
+
+            if (((IHasDomainEvents)aggregate).DomainEvents.Count > 0)
+            {
+                throw new ArgumentException(ExceptionMessages.ArgumentException_ImmediateAddHasDomainEvents, nameof(aggregates));
+            }
+        }
+
+        // 子エンティティも含めて、この追加で新しく追跡されたエントリだけを集める
+        var addedEntries = new List<EntityEntry>();
+        void OnTracked(object? sender, EntityTrackedEventArgs e) => addedEntries.Add(e.Entry);
+        DbContext.ChangeTracker.Tracked += OnTracked;
+        try
+        {
+            Set.AddRange(targets);
+        }
+        finally
+        {
+            DbContext.ChangeTracker.Tracked -= OnTracked;
+        }
+
+        await EfUnitOfWork<TContext>.SaveChangesConvertingConflictAsync(DbContext, cancellationToken).ConfigureAwait(false);
+
+        // ChangeTracker.Clear() は他の集約の追跡まで消すため、1件ずつ外す
+        foreach (var entry in addedEntries)
+        {
+            entry.State = EntityState.Detached;
+        }
+    }
+
+    private void ThrowIfOutsideTransaction()
+    {
         // TransactionalTestBase はトランザクションを DbContext で直接開始するため、EfUnitOfWork ではなく DbContext で判定する
         if (DbContext.Database.CurrentTransaction is null)
         {
             throw new InvalidOperationException(ExceptionMessages.InvalidOperationException_ImmediateOperationOutsideTransaction);
         }
-
-        await EfUnitOfWork<TContext>.SaveChangesConvertingConflictAsync(DbContext, cancellationToken).ConfigureAwait(false);
-        return await operation(cancellationToken).ConfigureAwait(false);
     }
 }
 
