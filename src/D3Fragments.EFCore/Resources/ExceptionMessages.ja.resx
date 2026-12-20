@@ -100,4 +100,10 @@
   <data name="InvalidOperationException_ImmediateOperationOutsideTransaction" xml:space="preserve">
     <value>即時の操作はトランザクションの中で実行する必要があります。CommandにITransactionalCommandを実装してください。</value>
   </data>
+  <data name="ArgumentException_ImmediateAddAlreadyTracked" xml:space="preserve">
+    <value>すでに追跡されている集約は、即時に追加できません。リポジトリに追加していない新しい集約だけを渡してください。</value>
+  </data>
+  <data name="ArgumentException_ImmediateAddHasDomainEvents" xml:space="preserve">
+    <value>ドメインイベントを持つ集約は、イベントが配信されなくなるため、即時に追加できません。代わりにAddを使用してください。</value>
+  </data>
 </root>

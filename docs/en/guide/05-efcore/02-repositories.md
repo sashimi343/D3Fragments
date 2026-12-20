@@ -27,7 +27,7 @@ Derived classes can use the `DbContext` property and the `Set` property (the `Db
 
 Each method only changes the tracking state of the `DbContext`; it does not save anything.
 The Unit of Work does the saving.
-The only exception is `ExecuteImmediateAsync`, described later, which saves pending changes but does not commit them (repositories do not commit changes).
+The only exceptions are `ExecuteImmediateAsync` and `AddRangeImmediateAsync`, described later, which save pending changes but do not commit them (repositories do not commit changes).
 
 ### Defining how the aggregate is loaded
 
@@ -62,6 +62,36 @@ Note the following points.
 - An `ExecuteUpdate` on an aggregate table does not update `UpdatedAt` or `Version`. Set them yourself with `SetProperty` if needed.
 - If the same aggregate is changed again after the save, `Version` is incremented twice in one command.
 - In `TransactionalTestBase`, the test transaction has already been started, so `ExecuteImmediateAsync` can be called. When an `ITransactionalCommand` executed with `ExecuteAsync` fails, the data written by immediate operations is also rolled back to the state before the execution. When the command is also an `ISaveChangesOnFailure` and the save after a `DomainException` succeeds, the data is not rolled back ([Testing](../50-testing.md#testing-handlers)).
+
+### Adding a large number of aggregates
+
+Aggregates added with `Add` remain in the change tracker until the command ends.
+Therefore, the more aggregates one command adds, the more memory it uses.
+To add a large number of aggregates, split them into pages and add each page with `AddRangeImmediateAsync`.
+This method saves the given aggregates immediately and stops tracking them.
+
+```csharp
+// Repository
+public Task AddPageAsync(IReadOnlyCollection<Notification> notifications, CancellationToken cancellationToken) =>
+    AddRangeImmediateAsync(notifications, cancellationToken);
+
+// Handler (the command implements ITransactionalCommand)
+foreach (var page in userIds.Chunk(500))
+{
+    await notifications.AddPageAsync([.. page.Select(id => new Notification(id, command.Message))], cancellationToken);
+}
+```
+
+`AddRangeImmediateAsync` works as follows.
+
+- Like `ExecuteImmediateAsync`, it can only run within a transaction. The saved aggregates are rolled back under the same conditions as the changes that `ExecuteImmediateAsync` saves before its operation.
+- Child entities of the added aggregates are also saved and are no longer tracked. If saving fails, the given aggregates are not tracked either.
+- Other tracked entities remain tracked. If they have pending changes, the changes are saved together with the aggregates.
+- If the given aggregates include one that has domain events or is already tracked, it throws `ArgumentException`. In this case, no aggregates are added. Use `Add` for aggregates whose domain events must be dispatched.
+- If different instances with the same ID are given, or another instance with the same ID is already tracked, it throws `InvalidOperationException`. In this case, do not catch the exception and continue, because subsequent operations on the same `DbContext` fail. If the ID is not generated automatically, such as a product code, remove duplicates before passing the aggregates.
+
+Changes made to the passed aggregate instances after the call are not saved.
+To change them, get them again, for example with `FindAsync`.
 
 ### Things to note when implementing
 

@@ -100,4 +100,10 @@
   <data name="InvalidOperationException_ImmediateOperationOutsideTransaction" xml:space="preserve">
     <value>An immediate operation must be executed within a transaction. Make the command implement ITransactionalCommand.</value>
   </data>
+  <data name="ArgumentException_ImmediateAddAlreadyTracked" xml:space="preserve">
+    <value>An aggregate that is already tracked cannot be added immediately. Pass only new aggregates that have not been added to the repository.</value>
+  </data>
+  <data name="ArgumentException_ImmediateAddHasDomainEvents" xml:space="preserve">
+    <value>An aggregate that has domain events cannot be added immediately, because the events would not be dispatched. Use Add instead.</value>
+  </data>
 </root>

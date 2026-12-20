@@ -27,7 +27,7 @@ public sealed class BookRepository(LibraryDbContext dbContext)
 
 各メソッドは `DbContext` の追跡状態を変えるだけで、保存は行いません。
 保存は Unit of Work が行います。
-例外は後述の `ExecuteImmediateAsync` だけで、未保存の変更を保存しますが、Commit はしません（リポジトリは変更を確定しません）。
+例外は後述の `ExecuteImmediateAsync` と `AddRangeImmediateAsync` だけで、未保存の変更を保存しますが、Commit はしません（リポジトリは変更を確定しません）。
 
 ### 集約の読み込み方を定義する
 
@@ -62,6 +62,36 @@ public Task<int> DeleteExpiredAsync(DateOnly today, CancellationToken cancellati
 - 集約のテーブルに対する `ExecuteUpdate` では、`UpdatedAt`・`Version` は更新されません。必要であれば、`SetProperty` で自分で設定してください。
 - 途中の保存の後で同じ集約をもう一度変更すると、1つの Command で `Version` が2回加算されます。
 - `TransactionalTestBase` の中ではテスト用のトランザクションが開始済みのため、`ExecuteImmediateAsync` を呼び出せます。`ExecuteAsync` で実行した `ITransactionalCommand` が失敗すると、即時の操作で書き込んだ内容も実行前の状態に戻ります。`ISaveChangesOnFailure` でもある場合に `DomainException` の後の保存が成功したときは、戻りません（[テスト](../50-testing.md#handler-のテスト)）。
+
+### 大量の集約を追加する
+
+`Add` で追加した集約は、Command が終わるまで変更追跡に残ります。
+そのため、1つの Command で追加する集約が多いほど、メモリの使用量が増えます。
+大量の集約を追加する場合は、ページ単位に分けて `AddRangeImmediateAsync` で追加してください。
+このメソッドは渡された集約をその場で保存し、変更追跡から外します。
+
+```csharp
+// リポジトリ
+public Task AddPageAsync(IReadOnlyCollection<Notification> notifications, CancellationToken cancellationToken) =>
+    AddRangeImmediateAsync(notifications, cancellationToken);
+
+// Handler（Command には ITransactionalCommand を実装する）
+foreach (var page in userIds.Chunk(500))
+{
+    await notifications.AddPageAsync([.. page.Select(id => new Notification(id, command.Message))], cancellationToken);
+}
+```
+
+`AddRangeImmediateAsync` は次のように動きます。
+
+- `ExecuteImmediateAsync` と同じく、トランザクションの中でのみ実行できます。保存した集約は `ExecuteImmediateAsync` の操作の前に保存した変更と同じ条件でロールバックされます。
+- 追加した集約の子エンティティも保存し、変更追跡から外します。保存に失敗した場合も、渡した集約は変更追跡に残りません。
+- それ以外の追跡中のエンティティは追跡されたまま残ります。未保存の変更があれば、集約と一緒に保存します。
+- ドメインイベントを持つ集約や、すでに追跡されている集約が含まれていると、`ArgumentException` をスローします。この場合は1件も追加しません。ドメインイベントを配信する必要がある集約は、`Add` で追加してください。
+- 同じ ID の別のインスタンスを渡すか、同じ ID の別のインスタンスがすでに追跡されていると、`InvalidOperationException` をスローします。この場合は同じ `DbContext` での以降の操作が失敗するため、例外を捕捉して処理を続けないでください。商品コードなど、自動採番ではない値を ID にする場合は、重複を除いてから渡してください。
+
+呼び出した後に、渡した集約のインスタンスを変更しても保存されません。
+変更する場合は、`FindAsync` などで取得し直してください。
 
 ### 実装するときの注意
 
