@@ -4,15 +4,6 @@ DDD（ドメイン駆動設計）に基づく .NET アプリケーションの�
 ドメインモデルの部品、Command / Query の実行基盤、EF Core・ASP.NET Core・ASP.NET Core Identity との連携、設計ガイドラインを検査するアナライザを含む。
 .NET 10 以降が対象。
 
-## 設計思想
-
-- **ドメインモデル貧血症を防ぐ**: Handler の責務は「集約の取得」「集約・値オブジェクト・ドメインルールの呼び出し」「外部とのオーケストレーション」に限る。状態の判定と変更は集約へ、値の検証は値オブジェクトへ置く方が自然に書ける部品を提供する。
-- **書き方で迷わせない**: AI エージェントや初見の開発者でも同じ設計を再現できるように、正しい書き方を1つにし、外れたコードはアナライザで警告する。
-- **横断的関心事は Pipeline に置く**: 変更の保存とトランザクションは Pipeline Behavior が行い、Handler・Repository は保存しない。ドメインイベントは Commit の前後で配信する。
-- **集約の境界を型で守る**: Repository は集約ルートだけに作れる。削除は `DeletionToken` を経由する。汎用的な CRUD は公開しない。
-- **アプリの選択を奪わない**: DBMS・認証方式・ログイン手順などはアプリが選ぶ。ライブラリが提供するのは、それらを D3Fragments のアーキテクチャに合わせるための部品だけ。
-- **必要になってから作る**: 実際に必要性が確認できた機能だけを追加する。
-
 ## 言語ポリシー
 
 D3Fragments では、開発者 (Kohei Kakimoto) の母国語である日本語を主にサポートしつつも、より多くの人が利用できるよう公開ドキュメントに関しては英語も併用する。
@@ -60,7 +51,6 @@ dotnet tool exec Sashimi343.Obrussa@1.* -- check     # テスト品質の静的�
 
 ## 守ること
 
-- 警告はエラーとして扱われる（`TreatWarningsAsErrors`）
 - パッケージ本体 (`src/`) におけるコンパイラ警告の握りつぶし (`#pragma warning disable ....`) は原則として禁止。技術的に不可避の場合は理由を説明し、ユーザの承認を得ること
 - public / protected な API の XML ドキュメントコメントは英語・日本語の両方で書く（`en-ja-xml-doc-comments` スキル）。例外メッセージ等のリソースも `*.resx`（英語）と `*.ja.resx` の両方を更新する
 - resx にエントリを追加・削除したら、対応する `*.Designer.cs` も手で更新する（`ResXFileCodeGenerator` は Visual Studio の中でしか動かず、CLI のビルドでは再生成されない）
@@ -69,6 +59,7 @@ dotnet tool exec Sashimi343.Obrussa@1.* -- check     # テスト品質の静的�
 - Pull Requestを作成する際は `.github/pull_request_template.md` のフォーマットに従うこと
 - ライブラリの機能（`src/` の公開 API、利用者から見た動作、アナライザの規則など）を追加・変更する方針は `d3fragments-design` スキルに従って検討する
 - 破壊的変更の場合は、コミットメッセージと Pull Request のタイトルの先頭に `[Breaking]` を付ける（暫定運用）
+- v1.0.0未満では、設計の選択で差分の小ささや後方互換性を優先しない。詳細は `d3fragments-design` スキルを参照。
 
 ## 変更時の検証
 
