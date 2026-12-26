@@ -22,7 +22,7 @@ var app = builder.Build();
 app.UseExceptionHandler();
 ```
 
-`AddD3FragmentsAspNetCore` registers an exception handler that converts `DomainException` into Problem Details responses, the JSON converter for value objects, and so on.
+`AddD3FragmentsAspNetCore` registers an exception handler that converts a `DomainException` thrown in an API into a Problem Details response, the JSON converter for value objects, and so on.
 To enable the exception handler, call `app.UseExceptionHandler()`.
-Exceptions other than `DomainException` are left to the standard ASP.NET Core exception handling.
+A `DomainException` thrown outside an API and exceptions other than `DomainException` are left to the standard ASP.NET Core exception handling.
 See [Service registration](../02-service-registration.md) for the list of registered services.
