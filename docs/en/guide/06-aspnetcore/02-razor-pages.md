@@ -3,6 +3,8 @@
 In Razor Pages and MVC views, errors are displayed together with the input form instead of being returned as Problem Details responses.
 With `AddDomainErrors`, you can add domain errors to `ModelState`.
 
+A `DomainException` that you do not catch in Razor Pages is not converted into a Problem Details response and is left to the standard ASP.NET Core exception handling (see [Error responses](01-error-responses.md#endpoints-subject-to-conversion)).
+
 ## Adding errors to ModelState
 
 `ModelState.AddDomainErrors(errors)` adds each error to `ModelState`.

@@ -8,7 +8,8 @@ D3Fragments はドメインのエラーを [Problem Details](https://www.rfc-edi
 
 ## DomainException を変換する
 
-`AddD3FragmentsAspNetCore` を呼び、`app.UseExceptionHandler()` を有効にすると、エンドポイントの外へスローされた `DomainException` がエラー応答に変換されます。
+`AddD3FragmentsAspNetCore` を呼び、`app.UseExceptionHandler()` を有効にすると、API のエンドポイントの外へスローされた `DomainException` がエラー応答に変換されます。
+Razor Pages などの画面でスローされた `DomainException` は変換されません（[変換の対象になるエンドポイント](#変換の対象になるエンドポイント) を参照）。
 エンドポイントでは、例外を捕まえる必要はありません。
 
 ```csharp
@@ -39,6 +40,40 @@ Content-Type: application/problem+json
 | `errorCode` | エラーコード（`DomainException.ErrorCode`）。エラーコードがない場合は出力しない |
 
 `IProblemDetailsService` を通して書き出すため、`AddProblemDetails` の `CustomizeProblemDetails` で項目を追加することもできます。
+
+## 変換の対象になるエンドポイント
+
+`DomainException` を変換するかどうかは、例外がスローされたエンドポイントの種類で決まります。
+API と画面が同居するアプリケーションでも、設定を追加する必要はありません。
+
+| 例外がスローされた場所 | 動作 |
+|---|---|
+| `[ApiController]` を付けたコントローラ | 変換する |
+| ラムダ式やメソッドで定義した Minimal API | 変換する |
+| `[ApiController]` を付けていないコントローラ | リクエストの `Accept` ヘッダーに `text/html` があれば変換せず、なければ変換する |
+| Razor Pages、Blazor の静的 SSR、ミドルウェアなど | 変換しない |
+
+変換しない例外は ASP.NET Core の標準の例外処理に任せます。
+`app.UseExceptionHandler("/Error")` のようにパスを指定すると、画面でスローされた `DomainException` に対してはエラーページが表示されます。
+このときのステータスコードは `ErrorType` によらず 500 です。
+パスを指定しない場合は、エラーの内容を含まない 500 の Problem Details 応答になります。
+入力フォームと一緒にエラーを表示する方法は、[Razor Pages](02-razor-pages.md) を参照してください。
+
+`[ApiController]` を付けていないコントローラは、画面用か API 用かを区別できません。
+そのため、ブラウザで画面を開くときに送られる `text/html` の有無で判断します。
+API のコントローラには `[ApiController]` を付けることをおすすめします。
+ただし、付けるとほかの動作も変わるため、既存のコントローラに付ける場合は注意してください。たとえば、属性ルーティングが必須になり、入力エラーには自動で 400 が返ります。
+
+> [!NOTE]
+> Minimal API には、次の例外があります。
+>
+> - `HttpContext` だけを受け取って `Task` を返すハンドラ（`RequestDelegate`）でスローされた例外は変換されません。
+> - `RazorComponentResult` で画面を返すハンドラでスローされた例外は、API と同じように変換されます。
+
+> [!IMPORTANT]
+> v0.5 以前は、スローされた場所によらず、すべての `DomainException` を変換していました。
+> v0.6 以降に更新すると、上の表で変換しない場所からの応答は、404 や 409 などのエラー応答から標準の例外処理の結果（既定では 500）に変わります。
+> ログも、D3Fragments が出力する Information ではなく、ASP.NET Core が出力する Error になります。
 
 ## Result を変換する
 

@@ -8,7 +8,8 @@ It converts the following two:
 
 ## Converting DomainException
 
-When you call `AddD3FragmentsAspNetCore` and enable `app.UseExceptionHandler()`, a `DomainException` thrown out of an endpoint is converted into an error response.
+When you call `AddD3FragmentsAspNetCore` and enable `app.UseExceptionHandler()`, a `DomainException` thrown out of an API endpoint is converted into an error response.
+A `DomainException` thrown in a web page, such as a Razor Page, is not converted (see [Endpoints subject to conversion](#endpoints-subject-to-conversion)).
 Endpoints do not need to catch the exception.
 
 ```csharp
@@ -39,6 +40,40 @@ Content-Type: application/problem+json
 | `errorCode` | The error code (`DomainException.ErrorCode`). Omitted if there is no error code |
 
 The response is written through `IProblemDetailsService`, so you can also add members with `CustomizeProblemDetails` in `AddProblemDetails`.
+
+## Endpoints subject to conversion
+
+Whether a `DomainException` is converted depends on the kind of endpoint that threw it.
+You do not need any additional settings, even in an application that has both APIs and web pages.
+
+| Where the exception is thrown | Behavior |
+|---|---|
+| A controller with `[ApiController]` | Converted |
+| A Minimal API defined with a lambda expression or a method | Converted |
+| A controller without `[ApiController]` | Not converted if the `Accept` header of the request contains `text/html`; otherwise converted |
+| Razor Pages, Blazor static SSR, middleware, and so on | Not converted |
+
+Exceptions that are not converted are left to the standard ASP.NET Core exception handling.
+If you specify a path, as in `app.UseExceptionHandler("/Error")`, the error page is displayed for a `DomainException` thrown in a web page.
+The status code is then 500 regardless of the `ErrorType`.
+If you do not specify a path, the response is a 500 Problem Details response that does not contain the details of the error.
+To display errors together with the input form, see [Razor Pages](02-razor-pages.md).
+
+A controller without `[ApiController]` could serve either web pages or an API, and the two cannot be distinguished.
+The decision is therefore based on whether the request contains `text/html`, which browsers send when they open a page.
+We recommend adding `[ApiController]` to API controllers.
+However, be careful when you add it to an existing controller, because it also changes other behavior. For example, attribute routing becomes mandatory, and invalid input automatically results in a 400 response.
+
+> [!NOTE]
+> Minimal APIs have the following exceptions:
+>
+> - An exception thrown in a handler that takes only `HttpContext` and returns `Task` (a `RequestDelegate`) is not converted.
+> - An exception thrown in a handler that returns a web page with `RazorComponentResult` is converted in the same way as for an API.
+
+> [!IMPORTANT]
+> In v0.5 and earlier, every `DomainException` was converted regardless of where it was thrown.
+> When you update to v0.6 or later, responses from the places marked "Not converted" in the table above change from error responses such as 404 and 409 to the result of the standard exception handling (500 by default).
+> The log entry also changes, from Information written by D3Fragments to Error written by ASP.NET Core.
 
 ## Converting Result
 

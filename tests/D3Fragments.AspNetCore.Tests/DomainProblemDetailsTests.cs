@@ -13,7 +13,18 @@ public class DomainProblemDetailsTests
     private static DefaultHttpContext CreateContext(Action<DomainProblemDetailsOptions>? configure = null)
     {
         var services = new ServiceCollection().AddLogging().AddD3FragmentsAspNetCore(configure).BuildServiceProvider();
-        return new DefaultHttpContext { RequestServices = services, Response = { Body = new MemoryStream() } };
+        return CreateContext(services);
+    }
+
+    // Minimal APIで例外が発生した状態のHttpContextを作る（発生元ごとの動作はDomainExceptionHandlerTestsで確認する）
+    private static DefaultHttpContext CreateContext(IServiceProvider services)
+    {
+        var context = new DefaultHttpContext { RequestServices = services, Response = { Body = new MemoryStream() } };
+        context.Features.Set<IExceptionHandlerFeature>(new ExceptionHandlerFeature
+        {
+            Endpoint = new Endpoint(null, new EndpointMetadataCollection(((Action)(() => { })).Method), null),
+        });
+        return context;
     }
 
     private static JsonElement ReadBody(HttpContext context)
@@ -175,7 +186,7 @@ public class DomainProblemDetailsTests
     {
         var logs = new RecordingLoggerProvider();
         var services = new ServiceCollection().AddLogging(x => x.AddProvider(logs)).AddD3FragmentsAspNetCore().BuildServiceProvider();
-        var context = new DefaultHttpContext { RequestServices = services, Response = { Body = new MemoryStream() } };
+        var context = CreateContext(services);
         var handler = services.GetServices<IExceptionHandler>().Single();
 
         await handler.TryHandleAsync(context, new DomainException(ErrorType.Conflict, "conflict"), CancellationToken.None);
