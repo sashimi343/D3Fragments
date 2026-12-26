@@ -59,11 +59,13 @@ public class DomainExceptionHandlerTests
         app.UseExceptionHandler("/error");
         app.Use((context, next) => context.Request.Path == "/middleware" ? throw Conflict() : next(context));
         app.UseRouting();
+        app.Use((context, next) => context.Request.Query.ContainsKey("throw") ? throw Conflict() : next(context));
         app.UseAntiforgery();
         app.MapGet("/error", () => "error page");
         app.MapControllers();
         app.MapRazorPages();
         app.MapRazorComponents<ThrowingComponent>();
+        app.MapGet("/minimal/success", () => "success");
         app.MapGet("/minimal/value", string () => throw Conflict());
         app.MapGet("/minimal/result", IResult () => throw Conflict());
         app.MapGet("/minimal/task", async Task<IResult> () =>
@@ -92,6 +94,7 @@ public class DomainExceptionHandlerTests
     [InlineData("/minimal/result", Browser)]
     [InlineData("/minimal/task", Browser)]
     [InlineData("/group/minimal", Browser)]
+    [InlineData("/minimal/success?throw", Browser)] // エンドポイントが決まった後のミドルウェア
     [InlineData("/plain-controller", null)]
     [InlineData("/plain-controller", "application/json")]
     [InlineData("/plain-controller", "*/*")]
@@ -112,7 +115,7 @@ public class DomainExceptionHandlerTests
     [InlineData("/component", null)]
     [InlineData("/component", Browser)]
     [InlineData("/request-delegate", null)]
-    [InlineData("/middleware", null)]
+    [InlineData("/middleware", null)] // エンドポイントが決まる前のミドルウェア
     public async Task API以外で発生したDomainExceptionは標準の例外処理に任せる(string path, string? accept)
     {
         using var response = await GetAsync(path, accept);

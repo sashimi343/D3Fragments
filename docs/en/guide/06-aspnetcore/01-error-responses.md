@@ -51,12 +51,14 @@ You do not need any additional settings, even in an application that has both AP
 | A controller with `[ApiController]` | Converted |
 | A Minimal API defined with a lambda expression or a method | Converted |
 | A controller without `[ApiController]` | Not converted if the `Accept` header of the request contains `text/html`; otherwise converted |
-| Razor Pages, Blazor static SSR, middleware, and so on | Not converted |
+| Razor Pages, Blazor static SSR, middleware that runs before the endpoint is selected, and so on | Not converted |
+
+An exception thrown in middleware that runs after routing has selected the endpoint is converted according to the kind of that endpoint.
 
 Exceptions that are not converted are left to the standard ASP.NET Core exception handling.
 If you specify a path, as in `app.UseExceptionHandler("/Error")`, the error page is displayed for a `DomainException` thrown in a web page.
 The status code is then 500 regardless of the `ErrorType`.
-If you do not specify a path, the response is a 500 Problem Details response that does not contain the details of the error.
+If you do not specify a path, the response is a 500 response that does not contain the details of the error.
 To display errors together with the input form, see [Razor Pages](02-razor-pages.md).
 
 A controller without `[ApiController]` could serve either web pages or an API, and the two cannot be distinguished.
