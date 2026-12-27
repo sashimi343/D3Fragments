@@ -71,6 +71,9 @@ reservations.Add(new Reservation(member.Id, command.BookId));
 - If another transaction has locked the same aggregate, it waits until that transaction ends, and returns the latest state in the database. If the aggregate no longer satisfies the condition after the wait, it returns `null`.
 - Only the row of the aggregate root is locked. Child entities are loaded with `AggregateQuery`, and their rows are not locked.
 - If the aggregate is already tracked, the tracked instance is refreshed with the latest values and returned. If the aggregate root or its child entities have unsaved changes, it throws `InvalidOperationException`. Lock the aggregate before changing it.
+- If the tracked aggregate includes one of the following mappings, it throws `NotSupportedException` because the aggregate cannot be refreshed with the latest values. Lock the aggregate before loading it in the same `DbContext`.
+  - An owned collection stored in a JSON column (`OwnsMany(...).ToJson()`)
+  - A loaded many-to-many relationship
 - If more than one aggregate satisfies the condition, it throws `InvalidOperationException`.
 
 #### Choosing between optimistic concurrency control and locking

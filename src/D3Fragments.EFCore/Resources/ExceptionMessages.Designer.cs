@@ -226,5 +226,14 @@ namespace D3Fragments.EFCore.Resources {
                 return ResourceManager.GetString("NotSupportedException_RowLockNotSupported", resourceCulture);
             }
         }
+
+        /// <summary>
+        ///   The tracked aggregate {0} cannot be refreshed with the latest values, because it includes {1}, which uses a mapping that cannot be refreshed (an owned collection stored in a JSON column, or a many-to-many relationship). Lock the aggregate before loading it in the same DbContext. に類似しているローカライズされた文字列を検索します。
+        /// </summary>
+        internal static string NotSupportedException_TrackedAggregateNotReloadable {
+            get {
+                return ResourceManager.GetString("NotSupportedException_TrackedAggregateNotReloadable", resourceCulture);
+            }
+        }
     }
 }

@@ -115,8 +115,8 @@ public abstract class RepositoryBase<TContext, TAggregate, TId>(TContext dbConte
     ///     <para xml:lang="ja"><see cref="DbContext"/>でトランザクションが開始されていない場合（Commandに<c>ITransactionalCommand</c>を実装すること）、条件に合う集約が複数ある場合、または集約が追跡中で、集約ルートか子エンティティに未保存の変更がある場合にスローされる。</para>
     /// </exception>
     /// <exception cref="NotSupportedException">
-    ///     <para xml:lang="en">Thrown when the database is not supported and <see cref="AddRowLock"/> is not overridden.</para>
-    ///     <para xml:lang="ja">対応していないデータベースで、<see cref="AddRowLock"/>をオーバーライドしていない場合にスローされる。</para>
+    ///     <para xml:lang="en">Thrown when the database is not supported and <see cref="AddRowLock"/> is not overridden, or when the aggregate is already tracked and includes a mapping that cannot be refreshed (an owned collection stored in a JSON column, or a loaded many-to-many relationship).</para>
+    ///     <para xml:lang="ja">対応していないデータベースで<see cref="AddRowLock"/>をオーバーライドしていない場合、または集約が追跡中で、最新の値に更新できないマッピング（JSON列に保存する所有コレクション、読み込み済みの多対多の関連）を含む場合にスローされる。</para>
     /// </exception>
     protected async Task<TAggregate?> FindForUpdateAsync(Expression<Func<TAggregate, bool>> predicate, CancellationToken cancellationToken)
     {
@@ -142,17 +142,15 @@ public abstract class RepositoryBase<TContext, TAggregate, TId>(TContext dbConte
                 id));
         }
 
+        if (trackedRoot is not null)
+        {
+            AggregateReloader.EnsureReloadable(trackedRoot, trackedEntries);
+        }
+
         await LockRowAsync(id, cancellationToken).ConfigureAwait(false);
 
         // 追跡中のエンティティはクエリの結果で上書きされないため、1件ずつ読み直す
-        foreach (var entry in trackedEntries)
-        {
-            // 行が削除されていた親を読み直すと、その子も連鎖して追跡から外れる
-            if (entry.State != EntityState.Detached)
-            {
-                await entry.ReloadAsync(cancellationToken).ConfigureAwait(false);
-            }
-        }
+        await AggregateReloader.ReloadAsync(trackedEntries, cancellationToken).ConfigureAwait(false);
 
         // ロックを待つ間に、条件に合わなくなっている場合がある
         return await AggregateQuery.Where(x => x.Id.Equals(id)).SingleOrDefaultAsync(predicate, cancellationToken).ConfigureAwait(false);
@@ -304,33 +302,14 @@ public abstract class RepositoryBase<TContext, TAggregate, TId>(TContext dbConte
         finally
         {
             // 失敗した場合も外す。追加待ちのまま残すと、呼び出し元が例外を捕捉して続けたときに、次の保存でも同じ失敗を繰り返すため。
-            StopTracking(addedEntries);
-        }
-    }
-
-    // ChangeTracker.Clear() は他の集約の追跡まで消すため、1件ずつ外す
-    private void StopTracking(List<EntityEntry> entries)
-    {
-        // 既定では、外したエンティティを必須の外部キーで参照する他の集約まで連鎖して外れるため、外す間だけ連鎖を止める
-        var changeTracker = DbContext.ChangeTracker;
-        var cascadeDeleteTiming = changeTracker.CascadeDeleteTiming;
-        changeTracker.CascadeDeleteTiming = CascadeTiming.Never;
-        try
-        {
-            foreach (var entry in entries)
-            {
-                entry.State = EntityState.Detached;
-            }
-        }
-        finally
-        {
-            changeTracker.CascadeDeleteTiming = cascadeDeleteTiming;
+            AggregateReloader.StopTracking(DbContext, addedEntries);
         }
     }
 
     private async Task LockRowAsync(TId id, CancellationToken cancellationToken)
     {
-        var command = Set.Where(x => x.Id.Equals(id)).Select(x => x.Id).CreateDbCommand();
+        // クエリフィルターが他のテーブルを参照すると、JOINした行までロックするため外す。フィルターは、IDの確定と最後の取得で適用される
+        var command = Set.IgnoreQueryFilters().Where(x => x.Id.Equals(id)).Select(x => x.Id).CreateDbCommand();
         await using (command.ConfigureAwait(false))
         {
             var parameters = command.Parameters.Cast<object>().ToList();

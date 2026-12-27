@@ -13,10 +13,15 @@ internal sealed class ShipmentLabel(string text) : Entity
 internal sealed class Parcel(string name) : Entity
 {
     private readonly List<ShipmentLabel> _labels = [];
+    private readonly List<Email> _contacts = [];
 
     public string Name { get; private set; } = name;
 
     public IReadOnlyList<ShipmentLabel> Labels => _labels;
+
+    public IReadOnlyList<Email> Contacts => _contacts;
+
+    public void AddContact(string email) => _contacts.Add(Email.Create(email));
 
     public void Rename(string name) => Name = name;
 
@@ -26,10 +31,17 @@ internal sealed class Parcel(string name) : Entity
 internal sealed class Shipment(string status) : AggregateRoot
 {
     private readonly List<Parcel> _parcels = [];
+    private readonly List<Email> _contacts = [];
 
     public string Status { get; private set; } = status;
 
     public IReadOnlyList<Parcel> Parcels => _parcels;
+
+    public IReadOnlyList<Email> Contacts => _contacts;
+
+    public void AddContact(string email) => _contacts.Add(Email.Create(email));
+
+    public void ReplaceContact(string email) => _contacts[0] = Email.Create(email);
 
     public void ChangeStatus(string status) => Status = status;
 
@@ -53,6 +65,8 @@ internal sealed class ShipmentDbContext(DbContextOptions<ShipmentDbContext> opti
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.Entity<Shipment>().ComplexValueObjectCollection(x => x.Contacts);
+        modelBuilder.Entity<Parcel>().ComplexValueObjectCollection(x => x.Contacts);
         modelBuilder.Entity<Shipment>().HasMany(x => x.Parcels).WithOne().HasForeignKey("ShipmentId").IsRequired();
         modelBuilder.Entity<Parcel>().HasMany(x => x.Labels).WithOne().HasForeignKey("ParcelId").IsRequired();
     }
@@ -190,6 +204,42 @@ public sealed class FindForUpdateTests : IDisposable
         await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
     }
 
+    [Fact]
+    public async Task 追跡中の集約の値オブジェクトのコレクションも最新にし_その後の変更を保存できる()
+    {
+        await using var dbContext = CreateContext();
+        await using var transaction = await dbContext.Database.BeginTransactionAsync(TestContext.Current.CancellationToken);
+        var repository = new ShipmentRepository(dbContext);
+        var tracked = (await repository.FindAsync(_shipment.Id, TestContext.Current.CancellationToken))!;
+        var parcel = tracked.Parcels.Single(x => x.Name == "a");
+        await using (var other = CreateContext())
+        {
+            await other.Database.UseTransactionAsync(Microsoft.EntityFrameworkCore.Storage.DbContextTransactionExtensions.GetDbTransaction(transaction), TestContext.Current.CancellationToken);
+            var latest = await other.Shipments.Include(x => x.Parcels).SingleAsync(TestContext.Current.CancellationToken);
+            latest.AddContact("root@example.com");
+            latest.Parcels.Single(x => x.Name == "a").AddContact("child@example.com");
+            await other.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        var found = await repository.LockAsync(x => x.Id == _shipment.Id);
+
+        Assert.Same(tracked, found);
+        Assert.Equal(["root@example.com"], tracked.Contacts.Select(x => x.Value));
+        Assert.Equal(["child@example.com"], parcel.Contacts.Select(x => x.Value));
+        Assert.Equal(["a", "b"], tracked.Parcels.Select(x => x.Name).Order());
+        Assert.Equal(5, dbContext.ChangeTracker.Entries().Count());
+        Assert.All(dbContext.ChangeTracker.Entries(), x => Assert.Equal(EntityState.Unchanged, x.State));
+
+        tracked.ReplaceContact("replaced@example.com");
+        tracked.AddContact("added@example.com");
+        parcel.AddContact("added@example.com");
+        await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
+        dbContext.ChangeTracker.Clear();
+        var saved = (await repository.FindAsync(_shipment.Id, TestContext.Current.CancellationToken))!;
+        Assert.Equal(["replaced@example.com", "added@example.com"], saved.Contacts.Select(x => x.Value));
+        Assert.Equal(["child@example.com", "added@example.com"], saved.Parcels.Single(x => x.Name == "a").Contacts.Select(x => x.Value));
+    }
+
     private static readonly Dictionary<string, Action<Shipment, Shipment>> Changes = new()
     {
         ["集約ルートの変更"] = (shipment, _) => shipment.ChangeStatus("changed"),
@@ -307,6 +357,138 @@ public sealed class FindForUpdateTests : IDisposable
 
         Assert.Contains("Microsoft.EntityFrameworkCore.InMemory", exception.Message, StringComparison.Ordinal);
         Assert.Contains("SELECT 1", exception.Message, StringComparison.Ordinal);
+    }
+}
+
+internal sealed class Depot(string name) : AggregateRoot
+{
+    public string Name { get; private set; } = name;
+
+    public List<DepotSlot> Slots { get; } = [];
+
+    public List<DepotTag> Tags { get; } = [];
+
+    public DepotOwner Owner { get; private set; } = new();
+}
+
+internal sealed class DepotSlot
+{
+    public string Code { get; set; } = "";
+}
+
+internal sealed class DepotTag : Entity
+{
+    public List<Depot> Depots { get; } = [];
+}
+
+internal sealed class DepotOwner : Entity
+{
+    public bool IsActive { get; private set; } = true;
+}
+
+// 読み直せないマッピング（JSON列の所有コレクション、多対多）と、他のテーブルを参照するクエリフィルターを持つ集約
+internal sealed class DepotDbContext(DbContextOptions<DepotDbContext> options) : D3DbContext(options)
+{
+    public DbSet<Depot> Depots => Set<Depot>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Depot>(builder =>
+        {
+            builder.OwnsMany(x => x.Slots, x => x.ToJson());
+            builder.HasMany(x => x.Tags).WithMany(x => x.Depots);
+            builder.HasOne(x => x.Owner).WithMany().IsRequired();
+            builder.HasQueryFilter(x => x.Owner.IsActive);
+        });
+    }
+}
+
+internal sealed class DepotRepository(DepotDbContext dbContext, List<string> lockedSql) : RepositoryBase<DepotDbContext, Depot>(dbContext)
+{
+    protected override IQueryable<Depot> AggregateQuery => Set.Include(x => x.Tags);
+
+    public Task<Depot?> LockAsync(UuidV7 id) => FindForUpdateAsync(x => x.Id == id, TestContext.Current.CancellationToken);
+
+    protected override string AddRowLock(string selectSql)
+    {
+        lockedSql.Add(selectSql);
+        return base.AddRowLock(selectSql);
+    }
+}
+
+public sealed class FindForUpdateMappingTests : IDisposable
+{
+    private readonly SqliteConnection _connection = new("DataSource=:memory:");
+    private readonly List<string> _lockedSql = [];
+
+    public FindForUpdateMappingTests()
+    {
+        _connection.Open();
+        using var dbContext = CreateContext();
+        dbContext.Database.EnsureCreated();
+    }
+
+    public void Dispose() => _connection.Dispose();
+
+    private DepotDbContext CreateContext() =>
+        new(new DbContextOptionsBuilder<DepotDbContext>().UseSqlite(_connection).Options);
+
+    private async Task<Depot> SeedAsync(Action<Depot> configure)
+    {
+        var depot = new Depot("w");
+        configure(depot);
+        await using var dbContext = CreateContext();
+        dbContext.Depots.Add(depot);
+        await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
+        return depot;
+    }
+
+    [Fact]
+    public async Task クエリフィルターが参照するテーブルは_ロックのSQLに含めない()
+    {
+        var depot = await SeedAsync(_ => { });
+        await using var dbContext = CreateContext();
+        await using var transaction = await dbContext.Database.BeginTransactionAsync(TestContext.Current.CancellationToken);
+        var repository = new DepotRepository(dbContext, _lockedSql);
+
+        Assert.NotNull(await repository.LockAsync(depot.Id));
+        Assert.DoesNotContain("JOIN", Assert.Single(_lockedSql), StringComparison.Ordinal);
+
+        // 取得にはフィルターを適用し、対象外の集約は返さない
+        await dbContext.Database.ExecuteSqlRawAsync("UPDATE DepotOwner SET IsActive = 0", TestContext.Current.CancellationToken);
+        Assert.Null(await repository.LockAsync(depot.Id));
+    }
+
+    [Fact]
+    public async Task 追跡中の集約がJSON列の所有コレクションを含む場合は_ロックせずにNotSupportedExceptionを送出する()
+    {
+        var depot = await SeedAsync(x => x.Slots.Add(new DepotSlot { Code = "s" }));
+
+        await AssertTrackedAggregateIsNotSupportedAsync(depot.Id, nameof(DepotSlot));
+    }
+
+    [Fact]
+    public async Task 追跡中の集約が読み込み済みの多対多の関連を含む場合は_ロックせずにNotSupportedExceptionを送出する()
+    {
+        var depot = await SeedAsync(x => x.Tags.Add(new DepotTag()));
+
+        await AssertTrackedAggregateIsNotSupportedAsync(depot.Id, nameof(Depot));
+    }
+
+    // 追跡中の場合だけ例外になり、追跡していなければ取得できることを確かめる
+    private async Task AssertTrackedAggregateIsNotSupportedAsync(UuidV7 id, string expectedTypeName)
+    {
+        await using var dbContext = CreateContext();
+        await using var transaction = await dbContext.Database.BeginTransactionAsync(TestContext.Current.CancellationToken);
+        var repository = new DepotRepository(dbContext, _lockedSql);
+        await repository.FindAsync(id, TestContext.Current.CancellationToken);
+
+        var exception = await Assert.ThrowsAsync<NotSupportedException>(() => repository.LockAsync(id));
+
+        Assert.Contains(expectedTypeName, exception.Message, StringComparison.Ordinal);
+        Assert.Empty(_lockedSql);
+        dbContext.ChangeTracker.Clear();
+        Assert.NotNull(await repository.LockAsync(id));
     }
 }
 

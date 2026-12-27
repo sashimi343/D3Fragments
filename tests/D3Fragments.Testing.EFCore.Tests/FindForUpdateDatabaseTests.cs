@@ -16,6 +16,11 @@ public sealed class TicketNote(string text) : Entity
     public string Text { get; private set; } = text;
 }
 
+public sealed class TicketVenue : Entity
+{
+    public bool IsOpen { get; private set; } = true;
+}
+
 public sealed class Ticket(string code) : AggregateRoot
 {
     private readonly List<TicketNote> _notes = [];
@@ -23,6 +28,8 @@ public sealed class Ticket(string code) : AggregateRoot
     public string Code { get; private set; } = code;
 
     public int Count { get; private set; }
+
+    public TicketVenue Venue { get; private set; } = new();
 
     public IReadOnlyList<TicketNote> Notes => _notes;
 
@@ -35,8 +42,13 @@ public sealed class TicketDbContext(DbContextOptions<TicketDbContext> options) :
 {
     public DbSet<Ticket> Tickets => Set<Ticket>();
 
-    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
         modelBuilder.Entity<Ticket>().HasMany(x => x.Notes).WithOne().HasForeignKey("TicketId").IsRequired();
+        // 取得のSQLはTicketVenueとJOINされるが、ロックするのはTicketの行だけであることを確かめるために使う
+        modelBuilder.Entity<Ticket>().HasOne(x => x.Venue).WithMany().IsRequired();
+        modelBuilder.Entity<Ticket>().HasQueryFilter(x => x.Venue.IsOpen);
+    }
 }
 
 public sealed class TicketRepository(TicketDbContext dbContext) : RepositoryBase<TicketDbContext, Ticket>(dbContext)
@@ -150,6 +162,8 @@ public abstract class FindForUpdateDatabaseTests<TFixture>(TFixture fixture)
             Assert.True(await TryUpdateTicketAsync(other.Id));
             var noteId = ticket.Notes[0].Id;
             Assert.True(await TryUpdateAsync(x => x.Set<TicketNote>().Where(n => n.Id == noteId).ExecuteUpdateAsync(s => s.SetProperty(n => n.Text, "changed"), CancellationToken)));
+            var venueId = ticket.Venue.Id;
+            Assert.True(await TryUpdateAsync(x => x.Set<TicketVenue>().Where(v => v.Id == venueId).ExecuteUpdateAsync(s => s.SetProperty(v => v.Version, 5), CancellationToken)));
             await transaction.CommitAsync(CancellationToken);
         }
 

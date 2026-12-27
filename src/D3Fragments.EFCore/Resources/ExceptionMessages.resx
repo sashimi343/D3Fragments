@@ -115,4 +115,7 @@
   <data name="NotSupportedException_RowLockNotSupported" xml:space="preserve">
     <value>A row lock cannot be added to the SQL for the database provider {0}. Override AddRowLock in the repository. SQL: {1}</value>
   </data>
+  <data name="NotSupportedException_TrackedAggregateNotReloadable" xml:space="preserve">
+    <value>The tracked aggregate {0} cannot be refreshed with the latest values, because it includes {1}, which uses a mapping that cannot be refreshed (an owned collection stored in a JSON column, or a many-to-many relationship). Lock the aggregate before loading it in the same DbContext.</value>
+  </data>
 </root>
