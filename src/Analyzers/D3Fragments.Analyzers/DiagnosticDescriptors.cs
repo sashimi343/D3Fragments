@@ -37,6 +37,7 @@ internal static class DiagnosticDescriptors
     public static readonly DiagnosticDescriptor DFR0018 = Create("DFR0018", ArchitectureCategory);
     public static readonly DiagnosticDescriptor DFR0019 = Create("DFR0019", ArchitectureCategory);
     public static readonly DiagnosticDescriptor DFR0020 = Create("DFR0020", ArchitectureCategory);
+    public static readonly DiagnosticDescriptor DFR0021 = Create("DFR0021", DesignCategory);
 
     private static DiagnosticDescriptor Create(string id, string category, params string[] customTags) =>
         new(

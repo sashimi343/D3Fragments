@@ -76,3 +76,4 @@ using D3Fragments;
 | [DFR0018: Handler から Command を実行するときは IIsolatedRequestExecutor を使ってください](DFR0018.md) | Command の Handler・Commit 前のドメインイベントハンドラが、Command を同じスコープで実行する `IRequestExecutor<TRequest, TResponse>` を注入しています。内側の Command の保存が、呼び出し元のまだ保存していない変更まで保存してしまいます。 |
 | [DFR0019: Query の Handler から Command を実行しないでください](DFR0019.md) | Query の Handler が、Command を実行する `IRequestExecutor<TRequest, TResponse>` または `IIsolatedRequestExecutor<TRequest, TResponse>` を注入しています。データを読み取るだけのはずの Query が DB を更新します。 |
 | [DFR0020: リポジトリの即時の操作は ExecuteImmediateAsync の中で実行してください](DFR0020.md) | リポジトリで `ExecuteUpdate`・`ExecuteDelete`・`ExecuteSql*` が `ExecuteImmediateAsync` を経由せずに呼び出されています。未保存の変更より先に実行され、トランザクションの外ではその場で確定します。 |
+| [DFR0021: 集約は DeletionToken を経由して削除してください](DFR0021.md) | 集約ルートに対して EF Core の `Remove`・`RemoveRange` が直接呼び出されています。集約の削除ルールが確認されないため、削除してはいけない集約まで削除されるおそれがあります。 |

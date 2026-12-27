@@ -10,6 +10,7 @@ internal sealed class KnownTypes
         ArchitectureLayerAttribute = compilation.GetTypeByMetadataName("D3Fragments.ArchitectureLayerAttribute");
         EntityBase = compilation.GetTypeByMetadataName("D3Fragments.EntityBase`1");
         AggregateRoot = compilation.GetTypeByMetadataName("D3Fragments.AggregateRoot`1");
+        DeletionToken = compilation.GetTypeByMetadataName("D3Fragments.DeletionToken`1");
         IValueObject = compilation.GetTypeByMetadataName("D3Fragments.IValueObject`2");
         ValueObjectBase = compilation.GetTypeByMetadataName("D3Fragments.ValueObjectBase`2");
         IRepository = compilation.GetTypeByMetadataName("D3Fragments.IRepository`2");
@@ -45,6 +46,7 @@ internal sealed class KnownTypes
     public INamedTypeSymbol? ArchitectureLayerAttribute { get; }
     public INamedTypeSymbol? EntityBase { get; }
     public INamedTypeSymbol? AggregateRoot { get; }
+    public INamedTypeSymbol? DeletionToken { get; }
     public INamedTypeSymbol? IValueObject { get; }
     public INamedTypeSymbol? ValueObjectBase { get; }
     public INamedTypeSymbol? IRepository { get; }

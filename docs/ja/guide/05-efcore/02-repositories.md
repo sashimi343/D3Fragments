@@ -98,6 +98,7 @@ foreach (var page in userIds.Chunk(500))
 - 子エンティティを読み込む：既定の `AggregateQuery` は子エンティティを読み込みません。集約に子エンティティがある場合は、`AggregateQuery` をオーバーライドして `Include` で読み込んでください（[DFR0015](../../analyzers/DFR0015.md)）。
 - 変更追跡を無効にしない：`AsNoTracking()` で取得した集約は変更が追跡されないため、変更してもエラーにならずに失われます（[DFR0014](../../analyzers/DFR0014.md)）。
 - `Update`・`Attach` を呼ばない：ID が採番済みのエンティティが既存の行として扱われ、子エンティティが正しく保存されないことがあります（[DFR0013](../../analyzers/DFR0013.md)）。
+- 集約を `Remove`・`RemoveRange` で直接削除しない：集約の削除ルールが確認されません。`DeletionToken` を `Delete` に渡してください（[DFR0021](../../analyzers/DFR0021.md)）。
 - 即時の操作は `ExecuteImmediateAsync` の中で実行する：そうしないと未保存の変更より先に実行され、トランザクションの外ではその場で確定します（[DFR0020](../../analyzers/DFR0020.md)）。
 
 ## ページング

@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using D3Fragments.Analyzers.Common;
 using D3Fragments.Analyzers.Models;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -9,6 +10,7 @@ namespace D3Fragments.Analyzers.Rules;
 
 // DFR0012: 保存・トランザクション操作 / DFR0013: エンティティに対する Update・Attach / DFR0014: リポジトリでの変更追跡の無効化
 // DFR0020: リポジトリで ExecuteImmediateAsync を経由しない即時の操作（ExecuteUpdate・ExecuteDelete・ExecuteSql*）
+// DFR0021: DeletionToken を経由しない集約の Remove・RemoveRange
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class PersistenceApiAnalyzer : DiagnosticAnalyzer
 {
@@ -21,6 +23,8 @@ public sealed class PersistenceApiAnalyzer : DiagnosticAnalyzer
 
     private static readonly ImmutableHashSet<string> UpdateMethods = ImmutableHashSet.Create("Update", "UpdateRange", "Attach", "AttachRange");
 
+    private static readonly ImmutableHashSet<string> RemoveMethods = ImmutableHashSet.Create("Remove", "RemoveRange");
+
     private static readonly ImmutableHashSet<string> NoTrackingMethods = ImmutableHashSet.Create("AsNoTracking", "AsNoTrackingWithIdentityResolution");
 
     private static readonly ImmutableHashSet<string> BulkMethods = ImmutableHashSet.Create("ExecuteUpdate", "ExecuteUpdateAsync", "ExecuteDelete", "ExecuteDeleteAsync");
@@ -30,7 +34,7 @@ public sealed class PersistenceApiAnalyzer : DiagnosticAnalyzer
         ModuleLayerType.Application_PipelineBehavior, ModuleLayerType.Infrastructure_DbContext, ModuleLayerType.Infrastructure_UnitOfWork);
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        ImmutableArray.Create(DiagnosticDescriptors.DFR0012, DiagnosticDescriptors.DFR0013, DiagnosticDescriptors.DFR0014, DiagnosticDescriptors.DFR0020);
+        ImmutableArray.Create(DiagnosticDescriptors.DFR0012, DiagnosticDescriptors.DFR0013, DiagnosticDescriptors.DFR0014, DiagnosticDescriptors.DFR0020, DiagnosticDescriptors.DFR0021);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -70,10 +74,17 @@ public sealed class PersistenceApiAnalyzer : DiagnosticAnalyzer
                 DiagnosticDescriptors.DFR0012, location, from.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat), methodName));
         }
 
-        if (UpdateMethods.Contains(method.Name) && FindUpdatedEntity(invocation, knownTypes) is { } entity)
+        if (UpdateMethods.Contains(method.Name) && TargetTypes(invocation, knownTypes).FirstOrDefault(t => t.InheritsFrom(knownTypes.EntityBase)) is { } entity)
         {
             context.ReportDiagnostic(Diagnostic.Create(
                 DiagnosticDescriptors.DFR0013, location, methodName, entity.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)));
+        }
+
+        if (RemoveMethods.Contains(method.Name) && !RemovesTokenEntity(invocation, knownTypes)
+            && FindRemovedAggregate(invocation, knownTypes) is { } aggregate)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(
+                DiagnosticDescriptors.DFR0021, location, methodName, aggregate.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)));
         }
 
         if (fromLayer == ModuleLayerType.Infrastructure_RepositoryImplementation && DisablesTracking(invocation, knownTypes))
@@ -127,29 +138,76 @@ public sealed class PersistenceApiAnalyzer : DiagnosticAnalyzer
             || (TransactionMethods.Contains(method.Name) && receiver.Implements(knownTypes.IDbContextTransaction));
     }
 
-    // Update・Attach の対象がエンティティ（EntityBase<TId> の派生型）の場合、その型を返す
-    private static ITypeSymbol? FindUpdatedEntity(IInvocationOperation invocation, KnownTypes knownTypes)
+    // Remove(token.Entity) の形かどうか。変数に代入した値や RemoveRange の要素は追跡しない
+    private static bool RemovesTokenEntity(IInvocationOperation invocation, KnownTypes knownTypes)
     {
-        var method = invocation.TargetMethod;
-        var receiver = ReceiverType(method);
-        IEnumerable<ITypeSymbol> targets;
-        if (receiver.FindBaseType(knownTypes.DbSet) is { } dbSet)
+        if (invocation.TargetMethod.Name != "Remove" || invocation.Arguments.Length != 1)
         {
-            targets = [dbSet.TypeArguments[0]];
+            return false;
         }
-        else if (receiver.InheritsFrom(knownTypes.DbContext))
-        {
-            // 非ジェネリックのオーバーロード（object 型の引数）は、実引数の静的な型で判定する
-            targets = method.IsGenericMethod
-                ? method.TypeArguments
-                : invocation.Arguments.SelectMany(a => ArgumentTypes(a.Value));
-        }
-        else
+
+        var value = invocation.Arguments[0].Value;
+        var operand = value is IConversionOperation conversion ? conversion.Operand : value;
+        return operand is IPropertyReferenceOperation { Property: { Name: "Entity" } property }
+            && SymbolEqualityComparer.Default.Equals(property.ContainingType.OriginalDefinition, knownTypes.DeletionToken);
+    }
+
+    // Remove・RemoveRange の対象が集約ルートの型、または集約ルートに制約された型引数の場合、その型を返す
+    private static ITypeSymbol? FindRemovedAggregate(IInvocationOperation invocation, KnownTypes knownTypes)
+    {
+        var targets = TargetTypes(invocation, knownTypes).ToList();
+        if (targets.Count == 0)
         {
             return null;
         }
 
-        return targets.FirstOrDefault(t => t.InheritsFrom(knownTypes.EntityBase));
+        // IEnumerable<T> の要素を調べるのは1段だけにする。制約の中でも調べると T : IEnumerable<T> で無限に再帰する
+        return targets
+            .Concat(CollectionExpressionTypes(invocation))
+            .Select(t => t is INamedTypeSymbol named && IsEnumerableOfT(named) ? named.TypeArguments[0] : t)
+            .FirstOrDefault(t => IsAggregate(t, knownTypes));
+    }
+
+    // 型引数どうしの循環はコンパイルエラーになるため、制約を辿る再帰は必ず終わる
+    private static bool IsAggregate(ITypeSymbol type, KnownTypes knownTypes) =>
+        type is ITypeParameterSymbol parameter
+            ? parameter.ConstraintTypes.Any(t => IsAggregate(t, knownTypes))
+            : type.InheritsFrom(knownTypes.AggregateRoot);
+
+    // 引数のコレクション式（[a, .. b]）の要素の型を返す。式全体の型は引数の型（object のコレクション）になるため、要素の式から調べる
+    private static IEnumerable<ITypeSymbol> CollectionExpressionTypes(IInvocationOperation invocation) =>
+        invocation.Arguments
+            .Select(a => (a.Syntax as ArgumentSyntax)?.Expression)
+            .OfType<CollectionExpressionSyntax>()
+            .SelectMany(c => c.Elements)
+            .Select(e => e switch
+            {
+                ExpressionElementSyntax element => element.Expression,
+                SpreadElementSyntax spread => spread.Expression,
+                _ => null,
+            })
+            .OfType<ExpressionSyntax>()
+            .SelectMany(e => WithElementType(invocation.SemanticModel?.GetTypeInfo(e).Type));
+
+    // DbSet・DbContext のメソッドの対象の型を返す。それ以外の型のメソッドの場合は空
+    private static IEnumerable<ITypeSymbol> TargetTypes(IInvocationOperation invocation, KnownTypes knownTypes)
+    {
+        var method = invocation.TargetMethod;
+        var receiver = ReceiverType(method);
+        if (receiver.FindBaseType(knownTypes.DbSet) is { } dbSet)
+        {
+            return [dbSet.TypeArguments[0]];
+        }
+
+        if (receiver.InheritsFrom(knownTypes.DbContext))
+        {
+            // 非ジェネリックのオーバーロード（object 型の引数）は、実引数の静的な型で判定する
+            return method.IsGenericMethod
+                ? method.TypeArguments
+                : invocation.Arguments.SelectMany(a => ArgumentTypes(a.Value));
+        }
+
+        return [];
     }
 
     private static IEnumerable<ITypeSymbol> ArgumentTypes(IOperation value)
@@ -160,14 +218,18 @@ public sealed class PersistenceApiAnalyzer : DiagnosticAnalyzer
             return initializer.ElementValues.SelectMany(ArgumentTypes);
         }
 
-        return operand.Type switch
+        return WithElementType(operand.Type);
+    }
+
+    // 配列は要素の型、コレクションはその型と要素の型を返す
+    private static IEnumerable<ITypeSymbol> WithElementType(ITypeSymbol? type) =>
+        type switch
         {
             IArrayTypeSymbol array => [array.ElementType],
             INamedTypeSymbol named when named.AllInterfaces.FirstOrDefault(IsEnumerableOfT) is { } enumerable => [named, enumerable.TypeArguments[0]],
-            { } type => [type],
+            { } other => [other],
             null => [],
         };
-    }
 
     private static bool IsEnumerableOfT(INamedTypeSymbol type) =>
         type.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T;

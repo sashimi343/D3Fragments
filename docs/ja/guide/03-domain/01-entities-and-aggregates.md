@@ -123,7 +123,8 @@ public interface IBookRepository : IRepository<Book>
 削除できるかどうかは集約自身が判断するべきです。
 D3Fragments では、リポジトリの `Delete` は ID ではなく `DeletionToken<T>` を受け取ります。
 `DeletionToken<T>` は、集約ルートの `IssueDeletionToken` からしか発行できません。
-そのため、集約の削除ルールを通らずに削除することはできません。
+そのため、リポジトリの `Delete` では、集約の削除ルールを通らずに削除することはできません。
+EF Core の `Remove`・`RemoveRange` に集約を直接渡すと削除ルールを通らないため、アナライザが警告します（[DFR0021](../../analyzers/DFR0021.md)）。
 
 ```csharp
 public sealed class Book : AggregateRoot
@@ -152,6 +153,51 @@ public sealed class Book : AggregateRoot
 var book = await books.FindOrThrowAsync(request.BookId, cancellationToken);
 books.Delete(book.IssueDeletionToken());
 ```
+
+### 複数の集約を追加・削除する
+
+複数の集約を追加・削除する場合は、`Add`・`Delete` を1件ずつ呼び出します。
+呼び出した時点では保存されず、Command の完了時にまとめて保存されます。
+
+```csharp
+foreach (var book in await books.FindByShelfAsync(request.ShelfId, cancellationToken))
+{
+    books.Delete(book.IssueDeletionToken());
+}
+```
+
+全ユーザーへの通知の登録など、大量の集約を追加する場合は、`AddRangeImmediateAsync` を使います（[大量の集約を追加する](../05-efcore/02-repositories.md#大量の集約を追加する)）。
+
+### 先に削除されていたら何もしない
+
+期限切れの予約の削除など、他の処理が同じ集約を先に削除していたら何もせずに終えたい場合があります。
+この場合は、集約が見つからなければ終了する Handler を書き、Command に `IRetryOnConflict` を追加します。
+
+```csharp
+public sealed record DeleteExpiredReservationCommand(UuidV7 ReservationId) : ICommand, IRetryOnConflict;
+
+public sealed class DeleteExpiredReservationCommandHandler(IReservationRepository reservations)
+    : IRequestHandler<DeleteExpiredReservationCommand>
+{
+    public async Task HandleAsync(DeleteExpiredReservationCommand request, CancellationToken cancellationToken)
+    {
+        var reservation = await reservations.FindAsync(request.ReservationId, cancellationToken);
+        if (reservation is null)
+        {
+            // 他の処理が先に削除した
+            return;
+        }
+
+        reservations.Delete(reservation.IssueDeletionToken());
+    }
+}
+```
+
+`FindAsync` で取得してから保存するまでの間に、他の処理が集約を削除することもあります。
+この場合は保存時に競合が起き、`IRetryOnConflict` により Handler がもう一度実行されます。
+やり直した Handler では集約が見つからないため、何もせずに終了します。
+
+やり直すときは Handler 全体が実行されるため、外部 API を呼ぶ Handler では、[競合したらやり直す](../04-application/02-pipeline-and-transactions.md#競合したらやり直す)の注意を確認してください。
 
 ## 関連する API
 
