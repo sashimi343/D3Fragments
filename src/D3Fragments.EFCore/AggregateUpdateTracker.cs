@@ -4,7 +4,8 @@ using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace D3Fragments.EFCore;
 
-// 保存時に、変更された集約のUpdatedAt・Versionを更新する。D3DbContextとD3SaveChangesInterceptorが共通で使う
+// 追跡中のエンティティが属する集約を調べ、保存時に、変更された集約のUpdatedAt・Versionを更新する。
+// 更新はD3DbContextとD3SaveChangesInterceptorが、集約のエントリの取得はRepositoryBaseが使う
 internal static class AggregateUpdateTracker
 {
     public static void MarkModifiedEntitiesAsUpdated(DbContext context)
@@ -44,6 +45,23 @@ internal static class AggregateUpdateTracker
         {
             trackable.MarkUpdated();
         }
+    }
+
+    // 集約ルートと、追跡中の子エンティティのエントリを返す。集約ルートは最後に返す。
+    // 集約から外された子や、別の集約へ移された子も、変更前の親で判定して含める
+    public static List<EntityEntry> FindAggregateEntries(EntityEntry root)
+    {
+        // Entries() は変更検出を行うため、未保存の変更がこの時点で状態に反映される
+        var entries = root.Context.ChangeTracker.Entries().ToList();
+        var principals = new PrincipalIndex(entries);
+        bool BelongsToRoot(EntityEntry? parent) => ReferenceEquals(FindAggregateRoot(parent, principals)?.Entity, root.Entity);
+        return
+        [
+            .. entries.Where(x => !IsAggregateRoot(x.Entity.GetType())
+                && (BelongsToRoot(FindParent(x, principals))
+                    || (x.State == EntityState.Modified && BelongsToRoot(FindParent(x, principals, useOriginalValues: true))))),
+            root,
+        ];
     }
 
     // parent から親をたどり、最初に見つかった集約ルートを返す

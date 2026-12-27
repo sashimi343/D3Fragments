@@ -106,4 +106,13 @@
   <data name="ArgumentException_ImmediateAddHasDomainEvents" xml:space="preserve">
     <value>ドメインイベントを持つ集約は、イベントが配信されなくなるため、即時に追加できません。代わりにAddを使用してください。</value>
   </data>
+  <data name="InvalidOperationException_LockOutsideTransaction" xml:space="preserve">
+    <value>集約のロックはトランザクションの中で行う必要があります。CommandにITransactionalCommandを実装してください。</value>
+  </data>
+  <data name="InvalidOperationException_LockUnsavedAggregate" xml:space="preserve">
+    <value>集約{0}（ID: {1}）に未保存の変更があるため、ロックして最新の値に更新できません。集約を変更する前にロックしてください。</value>
+  </data>
+  <data name="NotSupportedException_RowLockNotSupported" xml:space="preserve">
+    <value>データベースプロバイダー{0}のSQLに行ロックを付けられません。リポジトリでAddRowLockをオーバーライドしてください。SQL: {1}</value>
+  </data>
 </root>

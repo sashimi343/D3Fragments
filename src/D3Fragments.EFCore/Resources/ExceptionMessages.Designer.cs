@@ -199,5 +199,32 @@ namespace D3Fragments.EFCore.Resources {
                 return ResourceManager.GetString("ArgumentException_ImmediateAddHasDomainEvents", resourceCulture);
             }
         }
+
+        /// <summary>
+        ///   An aggregate can be locked only within a transaction. Make the command implement ITransactionalCommand. に類似しているローカライズされた文字列を検索します。
+        /// </summary>
+        internal static string InvalidOperationException_LockOutsideTransaction {
+            get {
+                return ResourceManager.GetString("InvalidOperationException_LockOutsideTransaction", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   The aggregate {0} (ID: {1}) has unsaved changes, so it cannot be locked and refreshed with the latest values. Lock the aggregate before changing it. に類似しているローカライズされた文字列を検索します。
+        /// </summary>
+        internal static string InvalidOperationException_LockUnsavedAggregate {
+            get {
+                return ResourceManager.GetString("InvalidOperationException_LockUnsavedAggregate", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   A row lock cannot be added to the SQL for the database provider {0}. Override AddRowLock in the repository. SQL: {1} に類似しているローカライズされた文字列を検索します。
+        /// </summary>
+        internal static string NotSupportedException_RowLockNotSupported {
+            get {
+                return ResourceManager.GetString("NotSupportedException_RowLockNotSupported", resourceCulture);
+            }
+        }
     }
 }

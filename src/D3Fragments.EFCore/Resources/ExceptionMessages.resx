@@ -106,4 +106,13 @@
   <data name="ArgumentException_ImmediateAddHasDomainEvents" xml:space="preserve">
     <value>An aggregate that has domain events cannot be added immediately, because the events would not be dispatched. Use Add instead.</value>
   </data>
+  <data name="InvalidOperationException_LockOutsideTransaction" xml:space="preserve">
+    <value>An aggregate can be locked only within a transaction. Make the command implement ITransactionalCommand.</value>
+  </data>
+  <data name="InvalidOperationException_LockUnsavedAggregate" xml:space="preserve">
+    <value>The aggregate {0} (ID: {1}) has unsaved changes, so it cannot be locked and refreshed with the latest values. Lock the aggregate before changing it.</value>
+  </data>
+  <data name="NotSupportedException_RowLockNotSupported" xml:space="preserve">
+    <value>A row lock cannot be added to the SQL for the database provider {0}. Override AddRowLock in the repository. SQL: {1}</value>
+  </data>
 </root>

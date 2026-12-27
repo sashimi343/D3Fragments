@@ -195,6 +195,7 @@ modelBuilder.Entity<Mailbox>(builder =>
 ほかの処理が先に同じ集約を更新していた場合、保存時に EF Core が競合を検出します。
 Unit of Work はこれを `ConcurrencyConflictOccurredException`（`ConflictOccurredException` の派生クラス。`ErrorType.Conflict`）に変換してスローします。
 読み直してやり直せばよい Command は、`IRetryOnConflict` で自動的にやり直せます（[競合したらやり直す](../04-application/02-pipeline-and-transactions.md#競合したらやり直す)）。
+件数を数えてから追加する処理のように、楽観ロックでは防げない競合には、行ロックを使います（[楽観ロックと使い分ける](02-repositories.md#楽観ロックと使い分ける)）。
 
 子エンティティだけを変更した場合も、集約ルートの `Version` が増えます。
 そのため、集約の一部が同時に変更された場合も競合として検出できます。

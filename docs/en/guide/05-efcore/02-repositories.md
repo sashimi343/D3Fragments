@@ -39,7 +39,91 @@ If the aggregate has child entities, override `AggregateQuery` and load them wit
 Use `AggregateQuery` in custom query methods as well. Then, when you add a child entity to the aggregate, you only need to change `AggregateQuery`.
 
 `FindAsync` queries the database every time, even if the aggregate is already tracked.
+However, the values of tracked entities are not overwritten by the query results.
 Therefore, an aggregate that has been added with `Add` but not yet saved is not found.
+
+### Finding and locking an aggregate
+
+To run operations that use the same aggregate one at a time, use `FindForUpdateAsync` in a query method of the repository.
+It finds one aggregate that satisfies a condition, and locks the row of the aggregate root until the transaction ends.
+
+```csharp
+// Repository
+public Task<Member?> FindForUpdateAsync(UuidV7 id, CancellationToken cancellationToken) =>
+    FindForUpdateAsync(m => m.Id == id, cancellationToken);
+
+// Handler (the command implements ITransactionalCommand)
+var member = await members.FindForUpdateAsync(command.MemberId, cancellationToken)
+    ?? throw new EntityNotFoundException(nameof(Member));
+
+// Operations for the same member wait for the lock, so no other operation adds a reservation between the count and the addition
+if (await reservations.CountActiveAsync(member.Id, cancellationToken) >= 5)
+{
+    throw new DomainException(Error.Validation("You can have up to 5 reservations."));
+}
+
+reservations.Add(new Reservation(member.Id, command.BookId));
+```
+
+`FindForUpdateAsync` works as follows.
+
+- It can only run within a transaction. Calling it outside a transaction throws `InvalidOperationException`. Make the commands that use it implement `ITransactionalCommand` ([Explicit transactions](../04-application/02-pipeline-and-transactions.md#explicit-transactions)).
+- If another transaction has locked the same aggregate, it waits until that transaction ends, and returns the latest state in the database. If the aggregate no longer satisfies the condition after the wait, it returns `null`.
+- Only the row of the aggregate root is locked. Child entities are loaded with `AggregateQuery`, and their rows are not locked.
+- If the aggregate is already tracked, the tracked instance is refreshed with the latest values and returned. If the aggregate root or its child entities have unsaved changes, it throws `InvalidOperationException`. Lock the aggregate before changing it.
+- If more than one aggregate satisfies the condition, it throws `InvalidOperationException`.
+
+#### Choosing between optimistic concurrency control and locking
+
+Concurrent updates of an aggregate can be detected with optimistic concurrency control based on `Version` ([Optimistic concurrency control](01-dbcontext.md#optimistic-concurrency-control)).
+Use optimistic concurrency control first, and use `FindForUpdateAsync` where it is not sufficient.
+
+| Situation | Approach |
+|---|---|
+| Updating one aggregate | Optimistic concurrency control. Add [`IRetryOnConflict`](../04-application/02-pipeline-and-transactions.md#retrying-on-conflict) to a Command that can simply reload and try again |
+| Counting before adding, such as "up to 5 reservations per member" | Lock the parent aggregate, such as the member, with `FindForUpdateAsync`. Optimistic concurrency control cannot prevent this case, because only adding new rows does not cause a conflict |
+| Updates of the same aggregate conflict frequently, and retries increase | `FindForUpdateAsync` |
+| A retry would call an external API twice | Lock with `FindForUpdateAsync`, and then call the external API |
+
+#### Things to note when locking
+
+- Use `FindForUpdateAsync` in all operations that use the same aggregate. `FindAsync` does not wait for the lock, so operations that load the aggregate with `FindAsync` are not run one at a time.
+- The lock is held until the transaction is committed or rolled back. If you call an external API after locking, other operations also wait while you wait for its response. Keep the time during which the lock is held short.
+- When locking more than one aggregate, use the same order (such as ascending order of ID) in all operations. If the order differs, a deadlock occurs, in which the operations wait for each other's locks, and the database makes one of them fail.
+- In PostgreSQL, when another transaction adds a row that references the locked row with a foreign key, it also waits until the lock is released.
+- The maximum time to wait for a lock depends on the settings of the database and the connection.
+
+#### Supported databases
+
+| Database | How the row is locked |
+|---|---|
+| PostgreSQL | `FOR UPDATE` |
+| SQL Server | `WITH (UPDLOCK, ROWLOCK)` |
+| SQLite | No lock clause is added. SQLite has no row locks and allows only one write transaction at a time |
+
+For other databases, `NotSupportedException` is thrown.
+To use one of them, override `AddRowLock` in a common base class of your repositories.
+The argument is a `SELECT` statement that gets the ID of the aggregate root.
+
+```csharp
+protected override string AddRowLock(string selectSql) => selectSql + " FOR UPDATE";
+```
+
+> [!WARNING]
+> Use READ COMMITTED as the isolation level of the transaction, so that each query reads the latest committed data.
+> With REPEATABLE READ, the default of MySQL, a query after locking may still return the old values from before waiting for the lock.
+
+#### Locking a row in another table
+
+To lock a row in a table that is not an aggregate, execute SQL inside `ExecuteImmediateAsync`.
+If you run a command directly on the connection obtained with `Database.GetDbConnection()`, no error occurs even outside a transaction, and the lock is released immediately ([DFR0020](../../analyzers/DFR0020.md)).
+
+```csharp
+public Task LockUserAsync(Guid userId, CancellationToken cancellationToken) =>
+    ExecuteImmediateAsync(
+        ct => DbContext.Database.ExecuteSqlAsync($"SELECT 1 FROM users WHERE id = {userId} FOR UPDATE", ct),
+        cancellationToken);
+```
 
 ### Executing immediate operations
 
