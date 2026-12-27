@@ -109,13 +109,10 @@
   <data name="InvalidOperationException_LockOutsideTransaction" xml:space="preserve">
     <value>集約のロックはトランザクションの中で行う必要があります。CommandにITransactionalCommandを実装してください。</value>
   </data>
-  <data name="InvalidOperationException_LockUnsavedAggregate" xml:space="preserve">
-    <value>集約{0}（ID: {1}）に未保存の変更があるため、ロックして最新の値に更新できません。集約を変更する前にロックしてください。</value>
+  <data name="InvalidOperationException_LockTrackedAggregate" xml:space="preserve">
+    <value>集約{0}（ID: {1}）は同じDbContextですでに取得されているため、ロックして最新の値を返すことができません。集約を取得する前にロックし、ロックは1回だけにしてください。</value>
   </data>
   <data name="NotSupportedException_RowLockNotSupported" xml:space="preserve">
     <value>データベースプロバイダー{0}のSQLに行ロックを付けられません。リポジトリでAddRowLockをオーバーライドしてください。SQL: {1}</value>
-  </data>
-  <data name="NotSupportedException_TrackedAggregateNotReloadable" xml:space="preserve">
-    <value>追跡中の集約{0}は、最新の値に更新できないマッピング（JSON列に保存する所有コレクション、多対多の関連）を使う{1}を含むため、最新の値に更新できません。同じDbContextで集約を取得する前にロックしてください。</value>
   </data>
 </root>

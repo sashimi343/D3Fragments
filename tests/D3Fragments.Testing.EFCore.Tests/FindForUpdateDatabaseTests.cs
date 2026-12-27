@@ -174,14 +174,13 @@ public abstract class FindForUpdateDatabaseTests<TFixture>(TFixture fixture)
     }
 
     [Fact]
-    public async Task ロックを待った後は_取得済みの集約も先に確定した最新の状態になる()
+    public async Task ロックを待った後は_先に確定した最新の状態を返す()
     {
         var id = (await SeedAsync()).Id;
         await using var first = fixture.CreateDbContext();
         await using var second = fixture.CreateDbContext();
         await using var secondTransaction = await second.Database.BeginTransactionAsync(CancellationToken);
         var secondRepository = new TicketRepository(second);
-        var tracked = await secondRepository.FindAsync(id, CancellationToken);
 
         Task<Ticket?> waiting;
         await using (var firstTransaction = await first.Database.BeginTransactionAsync(CancellationToken))
@@ -198,7 +197,6 @@ public abstract class FindForUpdateDatabaseTests<TFixture>(TFixture fixture)
         }
 
         var found = await waiting;
-        Assert.Same(tracked, found);
         Assert.Equal(1, found!.Count);
         Assert.Equal(["first", "second"], found.Notes.Select(x => x.Text).Order());
 

@@ -210,11 +210,11 @@ namespace D3Fragments.EFCore.Resources {
         }
 
         /// <summary>
-        ///   The aggregate {0} (ID: {1}) has unsaved changes, so it cannot be locked and refreshed with the latest values. Lock the aggregate before changing it. に類似しているローカライズされた文字列を検索します。
+        ///   The aggregate {0} (ID: {1}) is already tracked by the DbContext, so it cannot be locked and returned with the latest values. Lock the aggregate before loading it, and lock it only once. に類似しているローカライズされた文字列を検索します。
         /// </summary>
-        internal static string InvalidOperationException_LockUnsavedAggregate {
+        internal static string InvalidOperationException_LockTrackedAggregate {
             get {
-                return ResourceManager.GetString("InvalidOperationException_LockUnsavedAggregate", resourceCulture);
+                return ResourceManager.GetString("InvalidOperationException_LockTrackedAggregate", resourceCulture);
             }
         }
 
@@ -224,15 +224,6 @@ namespace D3Fragments.EFCore.Resources {
         internal static string NotSupportedException_RowLockNotSupported {
             get {
                 return ResourceManager.GetString("NotSupportedException_RowLockNotSupported", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   The tracked aggregate {0} cannot be refreshed with the latest values, because it includes {1}, which uses a mapping that cannot be refreshed (an owned collection stored in a JSON column, or a many-to-many relationship). Lock the aggregate before loading it in the same DbContext. に類似しているローカライズされた文字列を検索します。
-        /// </summary>
-        internal static string NotSupportedException_TrackedAggregateNotReloadable {
-            get {
-                return ResourceManager.GetString("NotSupportedException_TrackedAggregateNotReloadable", resourceCulture);
             }
         }
     }

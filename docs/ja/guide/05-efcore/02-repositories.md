@@ -70,10 +70,7 @@ reservations.Add(new Reservation(member.Id, command.BookId));
 - トランザクションの中でのみ実行できます。トランザクションの外で呼び出すと `InvalidOperationException` をスローします。このメソッドを使う Command には `ITransactionalCommand` を実装してください（[明示的なトランザクション](../04-application/02-pipeline-and-transactions.md#明示的なトランザクション)）。
 - 別のトランザクションが同じ集約をロックしている場合は、そのトランザクションが終わるまで待ち、データベースの最新の状態を返します。待っている間に集約が条件に合わなくなった場合は `null` を返します。
 - ロックするのは集約ルートの行だけです。子エンティティは `AggregateQuery` で読み込み、行はロックしません。
-- 集約がすでに追跡されている場合は、追跡中のインスタンスを最新の値に更新して返します。集約ルートか子エンティティに未保存の変更がある場合は、`InvalidOperationException` をスローします。集約を変更する前にロックしてください。
-- 追跡中の集約が次のマッピングを含む場合は、最新の値に更新できないため `NotSupportedException` をスローします。同じ `DbContext` で集約を取得する前にロックしてください。
-  - JSON 列に保存する所有コレクション（`OwnsMany(...).ToJson()`）
-  - 読み込み済みの多対多の関連
+- 集約は取得する前にロックしてください。`FindAsync` などで取得済みの集約や、一度ロックした集約を同じ `DbContext` でロックしようとすると、`InvalidOperationException` をスローします。取得済みのエンティティの値は、ロックした後の問い合わせの結果では上書きされないためです。
 - 条件に合う集約が複数ある場合は、`InvalidOperationException` をスローします。
 
 #### 楽観ロックと使い分ける
@@ -91,6 +88,8 @@ reservations.Add(new Reservation(member.Id, command.BookId));
 #### ロックを使うときの注意
 
 - 同じ集約を使うすべての処理で `FindForUpdateAsync` を使ってください。`FindAsync` はロックを待たないため、`FindAsync` で取得する処理は順番に実行されません。
+- 集約ルートを取得せずに、子エンティティだけを先に取得しないでください。この場合は例外にならず、子エンティティの古い値が残ります。
+- 同じスコープで Command を続けて実行すると、前の Command で取得した集約が `DbContext` に残ります。Commit 後のハンドラなどから、同じ集約をロックする Command を実行する場合は、`IIsolatedRequestExecutor` を使ってください（[別のスコープで Command を実行する](../04-application/02-pipeline-and-transactions.md#別のスコープで-command-を実行する)）。
 - ロックは Commit かロールバックまで続きます。ロックしてから外部 API を呼ぶと、応答を待つ間も他の処理を待たせます。ロックしている時間を短くしてください。
 - 複数の集約をロックする場合は、すべての処理で同じ順番（ID の昇順など）にしてください。順番が違うと、互いのロックを待ち合うデッドロックが起き、データベースが一方の処理を失敗させます。
 - PostgreSQL では、ロックした行を外部キーで参照する行を別のトランザクションが追加する場合も、ロックが終わるまで待ちます。
@@ -106,7 +105,7 @@ reservations.Add(new Reservation(member.Id, command.BookId));
 
 それ以外のデータベースでは `NotSupportedException` をスローします。
 使用する場合は、リポジトリの共通の基底クラスで `AddRowLock` をオーバーライドしてください。
-引数は集約ルートの ID を取得する `SELECT` 文です。
+引数は集約ルートの ID と `Version` を取得する `SELECT` 文です。
 
 ```csharp
 protected override string AddRowLock(string selectSql) => selectSql + " FOR UPDATE";

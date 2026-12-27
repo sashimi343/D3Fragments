@@ -109,13 +109,10 @@
   <data name="InvalidOperationException_LockOutsideTransaction" xml:space="preserve">
     <value>An aggregate can be locked only within a transaction. Make the command implement ITransactionalCommand.</value>
   </data>
-  <data name="InvalidOperationException_LockUnsavedAggregate" xml:space="preserve">
-    <value>The aggregate {0} (ID: {1}) has unsaved changes, so it cannot be locked and refreshed with the latest values. Lock the aggregate before changing it.</value>
+  <data name="InvalidOperationException_LockTrackedAggregate" xml:space="preserve">
+    <value>The aggregate {0} (ID: {1}) is already tracked by the DbContext, so it cannot be locked and returned with the latest values. Lock the aggregate before loading it, and lock it only once.</value>
   </data>
   <data name="NotSupportedException_RowLockNotSupported" xml:space="preserve">
     <value>A row lock cannot be added to the SQL for the database provider {0}. Override AddRowLock in the repository. SQL: {1}</value>
-  </data>
-  <data name="NotSupportedException_TrackedAggregateNotReloadable" xml:space="preserve">
-    <value>The tracked aggregate {0} cannot be refreshed with the latest values, because it includes {1}, which uses a mapping that cannot be refreshed (an owned collection stored in a JSON column, or a many-to-many relationship). Lock the aggregate before loading it in the same DbContext.</value>
   </data>
 </root>

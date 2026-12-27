@@ -70,10 +70,7 @@ reservations.Add(new Reservation(member.Id, command.BookId));
 - It can only run within a transaction. Calling it outside a transaction throws `InvalidOperationException`. Make the commands that use it implement `ITransactionalCommand` ([Explicit transactions](../04-application/02-pipeline-and-transactions.md#explicit-transactions)).
 - If another transaction has locked the same aggregate, it waits until that transaction ends, and returns the latest state in the database. If the aggregate no longer satisfies the condition after the wait, it returns `null`.
 - Only the row of the aggregate root is locked. Child entities are loaded with `AggregateQuery`, and their rows are not locked.
-- If the aggregate is already tracked, the tracked instance is refreshed with the latest values and returned. If the aggregate root or its child entities have unsaved changes, it throws `InvalidOperationException`. Lock the aggregate before changing it.
-- If the tracked aggregate includes one of the following mappings, it throws `NotSupportedException` because the aggregate cannot be refreshed with the latest values. Lock the aggregate before loading it in the same `DbContext`.
-  - An owned collection stored in a JSON column (`OwnsMany(...).ToJson()`)
-  - A loaded many-to-many relationship
+- Lock the aggregate before loading it. If you try to lock an aggregate that has already been loaded in the same `DbContext`, such as with `FindAsync`, or that has already been locked, it throws `InvalidOperationException`. This is because the values of entities that have already been loaded are not overwritten by the results of the query after locking.
 - If more than one aggregate satisfies the condition, it throws `InvalidOperationException`.
 
 #### Choosing between optimistic concurrency control and locking
@@ -91,6 +88,8 @@ Use optimistic concurrency control first, and use `FindForUpdateAsync` where it 
 #### Things to note when locking
 
 - Use `FindForUpdateAsync` in all operations that use the same aggregate. `FindAsync` does not wait for the lock, so operations that load the aggregate with `FindAsync` are not run one at a time.
+- Do not load only a child entity first without loading its aggregate root. In this case, no exception is thrown, and the old values of the child entity remain.
+- When Commands are executed one after another in the same scope, the aggregates loaded by the previous Command remain in the `DbContext`. To execute a Command that locks the same aggregate, such as from an after-commit domain event handler, use `IIsolatedRequestExecutor` ([Executing a command in a separate scope](../04-application/02-pipeline-and-transactions.md#executing-a-command-in-a-separate-scope)).
 - The lock is held until the transaction is committed or rolled back. If you call an external API after locking, other operations also wait while you wait for its response. Keep the time during which the lock is held short.
 - When locking more than one aggregate, use the same order (such as ascending order of ID) in all operations. If the order differs, a deadlock occurs, in which the operations wait for each other's locks, and the database makes one of them fail.
 - In PostgreSQL, when another transaction adds a row that references the locked row with a foreign key, it also waits until the lock is released.
@@ -106,7 +105,7 @@ Use optimistic concurrency control first, and use `FindForUpdateAsync` where it 
 
 For other databases, `NotSupportedException` is thrown.
 To use one of them, override `AddRowLock` in a common base class of your repositories.
-The argument is a `SELECT` statement that gets the ID of the aggregate root.
+The argument is a `SELECT` statement that gets the ID and `Version` of the aggregate root.
 
 ```csharp
 protected override string AddRowLock(string selectSql) => selectSql + " FOR UPDATE";

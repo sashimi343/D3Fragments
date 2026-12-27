@@ -89,8 +89,8 @@ public abstract class RepositoryBase<TContext, TAggregate, TId>(TContext dbConte
     /// <remarks>
     ///     <para xml:lang="en">If another transaction holds the lock, this method waits until that transaction ends. Only the row of the aggregate root is locked; child entities are loaded with <see cref="AggregateQuery"/> without locking their rows. Transactions are serialized only when all of them lock the same aggregate with this method.</para>
     ///     <para xml:lang="ja">別のトランザクションがロックしている場合は、そのトランザクションが終わるまで待つ。ロックするのは集約ルートの行だけで、子エンティティは行をロックせずに<see cref="AggregateQuery"/>で読み込む。処理が直列になるのは、すべてのトランザクションがこのメソッドで同じ集約をロックする場合に限る。</para>
-    ///     <para xml:lang="en">If the aggregate is already tracked, the tracked instance is refreshed with the latest values and returned. Pending changes of other aggregates are not saved.</para>
-    ///     <para xml:lang="ja">集約がすでに追跡されている場合は、追跡中のインスタンスを最新の値に更新して返す。他の集約の未保存の変更は保存しない。</para>
+    ///     <para xml:lang="en">Lock the aggregate before loading it. If <see cref="DbContext"/> already tracks the aggregate, this method throws an exception, because the values of tracked entities are not overwritten with the latest ones. If only a child entity has been loaded without its aggregate root, this is not detected, and the old values of the child entity remain. Pending changes of other aggregates are not saved.</para>
+    ///     <para xml:lang="ja">集約は、取得する前にロックすること。追跡中のエンティティの値は最新の値で上書きされないため、<see cref="DbContext"/>がすでに集約を追跡している場合は例外をスローする。集約ルートを取得せずに子エンティティだけを取得していた場合は検出できず、子エンティティの古い値が残る。他の集約の未保存の変更は保存しない。</para>
     ///     <para xml:lang="en">PostgreSQL, SQL Server, and SQLite are supported. For other databases, override <see cref="AddRowLock"/>. The transaction must use an isolation level at which each query reads the latest committed data, such as READ COMMITTED.</para>
     ///     <para xml:lang="ja">PostgreSQL・SQL Server・SQLiteに対応する。それ以外のデータベースでは<see cref="AddRowLock"/>をオーバーライドすること。トランザクションの分離レベルは、READ COMMITTEDなど、クエリごとにCommit済みの最新のデータを読むものにすること。</para>
     /// </remarks>
@@ -111,12 +111,12 @@ public abstract class RepositoryBase<TContext, TAggregate, TId>(TContext dbConte
     ///     <para xml:lang="ja"><paramref name="predicate"/>がnullの場合にスローされる。</para>
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    ///     <para xml:lang="en">Thrown when no transaction has been started on <see cref="DbContext"/> (make the command implement <c>ITransactionalCommand</c>), when more than one aggregate satisfies the condition, or when the aggregate is tracked and it or its child entities have unsaved changes.</para>
-    ///     <para xml:lang="ja"><see cref="DbContext"/>でトランザクションが開始されていない場合（Commandに<c>ITransactionalCommand</c>を実装すること）、条件に合う集約が複数ある場合、または集約が追跡中で、集約ルートか子エンティティに未保存の変更がある場合にスローされる。</para>
+    ///     <para xml:lang="en">Thrown when no transaction has been started on <see cref="DbContext"/> (make the command implement <c>ITransactionalCommand</c>), when more than one aggregate satisfies the condition, or when <see cref="DbContext"/> already tracks the aggregate, including when it has been locked with this method.</para>
+    ///     <para xml:lang="ja"><see cref="DbContext"/>でトランザクションが開始されていない場合（Commandに<c>ITransactionalCommand</c>を実装すること）、条件に合う集約が複数ある場合、または<see cref="DbContext"/>がすでに集約を追跡している場合（このメソッドでロック済みの場合を含む）にスローされる。</para>
     /// </exception>
     /// <exception cref="NotSupportedException">
-    ///     <para xml:lang="en">Thrown when the database is not supported and <see cref="AddRowLock"/> is not overridden, or when the aggregate is already tracked and includes a mapping that cannot be refreshed (an owned collection stored in a JSON column, or a loaded many-to-many relationship).</para>
-    ///     <para xml:lang="ja">対応していないデータベースで<see cref="AddRowLock"/>をオーバーライドしていない場合、または集約が追跡中で、最新の値に更新できないマッピング（JSON列に保存する所有コレクション、読み込み済みの多対多の関連）を含む場合にスローされる。</para>
+    ///     <para xml:lang="en">Thrown when the database is not supported and <see cref="AddRowLock"/> is not overridden.</para>
+    ///     <para xml:lang="ja">対応していないデータベースで<see cref="AddRowLock"/>をオーバーライドしていない場合にスローされる。</para>
     /// </exception>
     protected async Task<TAggregate?> FindForUpdateAsync(Expression<Func<TAggregate, bool>> predicate, CancellationToken cancellationToken)
     {
@@ -131,26 +131,17 @@ public abstract class RepositoryBase<TContext, TAggregate, TId>(TContext dbConte
         }
 
         var id = target.Id;
-        var trackedRoot = DbContext.ChangeTracker.Entries<TAggregate>().SingleOrDefault(x => x.Entity.Id.Equals(id));
-        List<EntityEntry> trackedEntries = trackedRoot is null ? [] : AggregateUpdateTracker.FindAggregateEntries(trackedRoot);
-        if (trackedEntries.Any(x => x.State != EntityState.Unchanged))
+        // 追跡中のエンティティはクエリの結果で上書きされず、ロックしても古い値のまま返るため、取得済みの集約は受け付けない
+        if (DbContext.ChangeTracker.Entries<TAggregate>().Any(x => x.Entity.Id.Equals(id)))
         {
             throw new InvalidOperationException(string.Format(
                 CultureInfo.CurrentCulture,
-                ExceptionMessages.InvalidOperationException_LockUnsavedAggregate,
+                ExceptionMessages.InvalidOperationException_LockTrackedAggregate,
                 typeof(TAggregate).Name,
                 id));
         }
 
-        if (trackedRoot is not null)
-        {
-            AggregateReloader.EnsureReloadable(trackedRoot, trackedEntries);
-        }
-
         await LockRowAsync(id, cancellationToken).ConfigureAwait(false);
-
-        // 追跡中のエンティティはクエリの結果で上書きされないため、1件ずつ読み直す
-        await AggregateReloader.ReloadAsync(trackedEntries, cancellationToken).ConfigureAwait(false);
 
         // ロックを待つ間に、条件に合わなくなっている場合がある
         return await AggregateQuery.Where(x => x.Id.Equals(id)).SingleOrDefaultAsync(predicate, cancellationToken).ConfigureAwait(false);
@@ -302,7 +293,7 @@ public abstract class RepositoryBase<TContext, TAggregate, TId>(TContext dbConte
         finally
         {
             // 失敗した場合も外す。追加待ちのまま残すと、呼び出し元が例外を捕捉して続けたときに、次の保存でも同じ失敗を繰り返すため。
-            AggregateReloader.StopTracking(DbContext, addedEntries);
+            StopTracking(addedEntries);
         }
     }
 
@@ -319,6 +310,26 @@ public abstract class RepositoryBase<TContext, TAggregate, TId>(TContext dbConte
             // ExecuteSqlRaw はSQLを書式文字列として扱うため、波括弧をエスケープする
             var sql = AddRowLock(command.CommandText).Replace("{", "{{", StringComparison.Ordinal).Replace("}", "}}", StringComparison.Ordinal);
             await DbContext.Database.ExecuteSqlRawAsync(sql, parameters, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    // ChangeTracker.Clear() は他の集約の追跡まで消すため、1件ずつ外す
+    private void StopTracking(List<EntityEntry> entries)
+    {
+        // 既定では、外したエンティティを必須の外部キーで参照する他の集約まで連鎖して外れるため、外す間だけ連鎖を止める
+        var changeTracker = DbContext.ChangeTracker;
+        var cascadeDeleteTiming = changeTracker.CascadeDeleteTiming;
+        changeTracker.CascadeDeleteTiming = CascadeTiming.Never;
+        try
+        {
+            foreach (var entry in entries)
+            {
+                entry.State = EntityState.Detached;
+            }
+        }
+        finally
+        {
+            changeTracker.CascadeDeleteTiming = cascadeDeleteTiming;
         }
     }
 
