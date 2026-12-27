@@ -103,6 +103,8 @@ reservations.Add(new Reservation(member.Id, command.BookId));
 | SQL Server | `WITH (UPDLOCK, ROWLOCK)` |
 | SQLite | ロック句を付けない。SQLite には行ロックがなく、書き込みトランザクションは同時に1つしか実行できない |
 
+複数のテーブルに対応付けた TPC 継承の基底型を集約ルートにした場合は、行ロックを付けられないため例外になります。
+
 それ以外のデータベースでは `NotSupportedException` をスローします。
 使用する場合は、リポジトリの共通の基底クラスで `AddRowLock` をオーバーライドしてください。
 引数は集約ルートの ID と `Version` を取得する `SELECT` 文です。

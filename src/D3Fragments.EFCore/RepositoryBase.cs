@@ -124,7 +124,7 @@ public abstract class RepositoryBase<TContext, TAggregate, TId>(TContext dbConte
         ThrowIfOutsideTransaction(ExceptionMessages.InvalidOperationException_LockOutsideTransaction);
 
         // 条件で直接ロックすると、条件がJOINになったときに参照先の行までロックするため、先にIDを確定する
-        var target = await Set.Where(predicate).Select(x => new { x.Id }).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+        var target = await AggregateQuery.Where(predicate).Select(x => new { x.Id }).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);
         if (target is null)
         {
             return null;

@@ -103,6 +103,8 @@ Use optimistic concurrency control first, and use `FindForUpdateAsync` where it 
 | SQL Server | `WITH (UPDLOCK, ROWLOCK)` |
 | SQLite | No lock clause is added. SQLite has no row locks and allows only one write transaction at a time |
 
+If the aggregate root is the base type of a TPC inheritance hierarchy that is mapped to multiple tables, an exception is thrown because a row lock cannot be added.
+
 For other databases, `NotSupportedException` is thrown.
 To use one of them, override `AddRowLock` in a common base class of your repositories.
 The argument is a `SELECT` statement that gets the ID and `Version` of the aggregate root.

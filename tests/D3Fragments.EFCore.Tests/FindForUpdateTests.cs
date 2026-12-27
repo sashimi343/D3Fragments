@@ -249,8 +249,10 @@ internal sealed class DepotDbContext(DbContextOptions<DepotDbContext> options) :
     }
 }
 
-internal sealed class DepotRepository(DepotDbContext dbContext, List<string> lockedSql) : RepositoryBase<DepotDbContext, Depot>(dbContext)
+internal sealed class DepotRepository(DepotDbContext dbContext, List<string> lockedSql, bool includesInactive = false) : RepositoryBase<DepotDbContext, Depot>(dbContext)
 {
+    protected override IQueryable<Depot> AggregateQuery => includesInactive ? Set.IgnoreQueryFilters() : Set;
+
     public Task<Depot?> LockAsync(UuidV7 id) => FindForUpdateAsync(x => x.Id == id, TestContext.Current.CancellationToken);
 
     protected override string AddRowLock(string selectSql)
@@ -295,6 +297,9 @@ public sealed class FindForUpdateMappingTests : IDisposable
         await dbContext.Database.ExecuteSqlRawAsync("UPDATE DepotOwner SET IsActive = 0", TestContext.Current.CancellationToken);
         dbContext.ChangeTracker.Clear();
         Assert.Null(await repository.LockAsync(depot.Id));
+
+        // AggregateQueryでフィルターを外したリポジトリでは、FindAsyncと同じく取得できる
+        Assert.NotNull(await new DepotRepository(dbContext, _lockedSql, includesInactive: true).LockAsync(depot.Id));
     }
 }
 
