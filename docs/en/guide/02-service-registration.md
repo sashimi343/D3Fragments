@@ -115,7 +115,7 @@ services.AddD3FragmentsAspNetCore(configure: null);
 It registers the following:
 
 - The Problem Details services (`AddProblemDetails`)
-- An exception handler (`IExceptionHandler`) that converts `DomainException` into Problem Details responses
+- An exception handler (`IExceptionHandler`) that converts a `DomainException` thrown in an API into a Problem Details response. See [Error responses](06-aspnetcore/01-error-responses.md#endpoints-subject-to-conversion) for the endpoints subject to conversion
 - The JSON converter for value objects (`ValueObjectJsonConverterFactory`), added to both the Minimal API `JsonOptions` and the MVC `JsonOptions`
 
 To enable the exception handler, call `app.UseExceptionHandler()`.

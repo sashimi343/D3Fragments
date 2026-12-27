@@ -115,7 +115,7 @@ services.AddD3FragmentsAspNetCore(configure: null);
 登録するものは次のとおりです。
 
 - Problem Details のサービス（`AddProblemDetails`）
-- `DomainException` を Problem Details 応答に変換する例外ハンドラ（`IExceptionHandler`）
+- API でスローされた `DomainException` を Problem Details 応答に変換する例外ハンドラ（`IExceptionHandler`）。対象は [エラー応答](06-aspnetcore/01-error-responses.md#変換の対象になるエンドポイント) を参照
 - 値オブジェクトの JSON コンバーター（`ValueObjectJsonConverterFactory`）。Minimal API の `JsonOptions` と MVC の `JsonOptions` の両方に追加する
 
 例外ハンドラを有効にするには、`app.UseExceptionHandler()` を呼びます。

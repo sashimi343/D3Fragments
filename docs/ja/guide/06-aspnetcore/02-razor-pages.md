@@ -3,6 +3,8 @@
 Razor Pages や MVC のビューでは、エラーを Problem Details 応答で返すのではなく、入力フォームと一緒に表示します。
 `AddDomainErrors` を使うと、ドメインのエラーを `ModelState` に追加できます。
 
+Razor Pages で捕まえなかった `DomainException` は Problem Details 応答に変換されず、ASP.NET Core の標準の例外処理に任されます（[エラー応答](01-error-responses.md#変換の対象になるエンドポイント) を参照）。
+
 ## エラーを ModelState に追加する
 
 `ModelState.AddDomainErrors(errors)` は、各エラーを `ModelState` に追加します。
