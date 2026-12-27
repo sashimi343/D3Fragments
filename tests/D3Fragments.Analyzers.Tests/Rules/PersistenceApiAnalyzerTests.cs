@@ -217,6 +217,55 @@ public sealed class PersistenceApiAnalyzerTests
     }
 
     [Fact]
+    public async Task RemovingEnumerableOfAggregates_ReportsDfr0021()
+    {
+        const string source = Types + """
+            public sealed class ShelfCleaner(AppDbContext dbContext)
+            {
+                public void Clean(IEnumerable<Shelf> shelves)
+                {
+                    {|#0:dbContext.RemoveRange(shelves)|};
+                    {|#1:dbContext.RemoveRange(shelves.Where(x => x.Version > 1))|};
+                }
+            }
+            """;
+
+        await Verifier.VerifyAsync(source, All,
+            Expect(DiagnosticDescriptors.DFR0021, 0, "DbContext.RemoveRange", "Shelf"),
+            Expect(DiagnosticDescriptors.DFR0021, 1, "DbContext.RemoveRange", "Shelf"));
+    }
+
+    // 共通の基底リポジトリのように、対象の型が型引数の場合は制約で判定する
+    [Fact]
+    public async Task RemovingTypeParameterConstrainedToAggregate_ReportsDfr0021()
+    {
+        const string source = Types + """
+            public abstract class AppRepository<T>(AppDbContext dbContext) : RepositoryBase<AppDbContext, T>(dbContext) where T : AggregateRoot
+            {
+                public void DeleteAll(T aggregate, IEnumerable<T> aggregates, DeletionToken<T> token)
+                {
+                    {|#0:Set.Remove(aggregate)|};
+                    {|#1:Set.RemoveRange(aggregates)|};
+                    {|#2:DbContext.Remove(aggregate)|};
+                    {|#3:DbContext.RemoveRange(aggregates)|};
+                    Set.Remove(token.Entity);
+                }
+
+                public void DeleteDerived<TDerived>(TDerived aggregate) where TDerived : T => {|#4:DbContext.Remove(aggregate)|};
+
+                public void DeleteOther<TOther>(TOther other) where TOther : class => DbContext.Remove(other);
+            }
+            """;
+
+        await Verifier.VerifyAsync(source, All,
+            Expect(DiagnosticDescriptors.DFR0021, 0, "DbSet.Remove", "T"),
+            Expect(DiagnosticDescriptors.DFR0021, 1, "DbSet.RemoveRange", "T"),
+            Expect(DiagnosticDescriptors.DFR0021, 2, "DbContext.Remove", "T"),
+            Expect(DiagnosticDescriptors.DFR0021, 3, "DbContext.RemoveRange", "T"),
+            Expect(DiagnosticDescriptors.DFR0021, 4, "DbContext.Remove", "TDerived"));
+    }
+
+    [Fact]
     public async Task RemovingTokenEntityOrNonAggregate_ReportsNothing()
     {
         const string source = Types + """

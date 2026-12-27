@@ -73,14 +73,14 @@ public sealed class PersistenceApiAnalyzer : DiagnosticAnalyzer
                 DiagnosticDescriptors.DFR0012, location, from.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat), methodName));
         }
 
-        if (UpdateMethods.Contains(method.Name) && FindTargetEntity(invocation, knownTypes, knownTypes.EntityBase) is { } entity)
+        if (UpdateMethods.Contains(method.Name) && TargetTypes(invocation, knownTypes).FirstOrDefault(t => t.InheritsFrom(knownTypes.EntityBase)) is { } entity)
         {
             context.ReportDiagnostic(Diagnostic.Create(
                 DiagnosticDescriptors.DFR0013, location, methodName, entity.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)));
         }
 
         if (RemoveMethods.Contains(method.Name) && !RemovesTokenEntity(invocation, knownTypes)
-            && FindTargetEntity(invocation, knownTypes, knownTypes.AggregateRoot) is { } aggregate)
+            && TargetTypes(invocation, knownTypes).Select(t => FindAggregate(t, knownTypes)).FirstOrDefault(t => t is not null) is { } aggregate)
         {
             context.ReportDiagnostic(Diagnostic.Create(
                 DiagnosticDescriptors.DFR0021, location, methodName, aggregate.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)));
@@ -151,29 +151,33 @@ public sealed class PersistenceApiAnalyzer : DiagnosticAnalyzer
             && SymbolEqualityComparer.Default.Equals(property.ContainingType.OriginalDefinition, knownTypes.DeletionToken);
     }
 
-    // DbSet・DbContext のメソッドの対象が baseDefinition の派生型の場合、その型を返す
-    private static ITypeSymbol? FindTargetEntity(IInvocationOperation invocation, KnownTypes knownTypes, INamedTypeSymbol? baseDefinition)
+    // 集約ルートの型、集約ルートに制約された型引数、またはそれらの IEnumerable<T> の場合、集約ルートの型（型引数）を返す
+    private static ITypeSymbol? FindAggregate(ITypeSymbol type, KnownTypes knownTypes) => type switch
+    {
+        ITypeParameterSymbol parameter => parameter.ConstraintTypes.Any(t => FindAggregate(t, knownTypes) is not null) ? parameter : null,
+        INamedTypeSymbol named when IsEnumerableOfT(named) => FindAggregate(named.TypeArguments[0], knownTypes),
+        _ => type.InheritsFrom(knownTypes.AggregateRoot) ? type : null,
+    };
+
+    // DbSet・DbContext のメソッドの対象の型を返す。それ以外の型のメソッドの場合は空
+    private static IEnumerable<ITypeSymbol> TargetTypes(IInvocationOperation invocation, KnownTypes knownTypes)
     {
         var method = invocation.TargetMethod;
         var receiver = ReceiverType(method);
-        IEnumerable<ITypeSymbol> targets;
         if (receiver.FindBaseType(knownTypes.DbSet) is { } dbSet)
         {
-            targets = [dbSet.TypeArguments[0]];
+            return [dbSet.TypeArguments[0]];
         }
-        else if (receiver.InheritsFrom(knownTypes.DbContext))
+
+        if (receiver.InheritsFrom(knownTypes.DbContext))
         {
             // 非ジェネリックのオーバーロード（object 型の引数）は、実引数の静的な型で判定する
-            targets = method.IsGenericMethod
+            return method.IsGenericMethod
                 ? method.TypeArguments
                 : invocation.Arguments.SelectMany(a => ArgumentTypes(a.Value));
         }
-        else
-        {
-            return null;
-        }
 
-        return targets.FirstOrDefault(t => t.InheritsFrom(baseDefinition));
+        return [];
     }
 
     private static IEnumerable<ITypeSymbol> ArgumentTypes(IOperation value)
