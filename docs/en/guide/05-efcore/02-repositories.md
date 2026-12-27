@@ -39,8 +39,8 @@ If the aggregate has child entities, override `AggregateQuery` and load them wit
 Use `AggregateQuery` in custom query methods as well. Then, when you add a child entity to the aggregate, you only need to change `AggregateQuery`.
 
 `FindAsync` queries the database every time, even if the aggregate is already tracked.
-However, the values of tracked entities are not overwritten by the query results.
 Therefore, an aggregate that has been added with `Add` but not yet saved is not found.
+Note that the values of tracked entities are not overwritten by the query results.
 
 ### Finding and locking an aggregate
 

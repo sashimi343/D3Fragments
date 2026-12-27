@@ -45,6 +45,9 @@ public sealed class TicketDbContext(DbContextOptions<TicketDbContext> options) :
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<Ticket>().HasMany(x => x.Notes).WithOne().HasForeignKey("TicketId").IsRequired();
+        // SQL Serverで主キーを非クラスター化インデックスにしても、行の本体までロックすることを確かめるために使う
+        modelBuilder.Entity<Ticket>().HasKey(x => x.Id).IsClustered(false);
+        modelBuilder.Entity<Ticket>().HasIndex(x => x.Code).IsUnique().IsClustered();
         // 取得のSQLはTicketVenueとJOINされるが、ロックするのはTicketの行だけであることを確かめるために使う
         modelBuilder.Entity<Ticket>().HasOne(x => x.Venue).WithMany().IsRequired();
         modelBuilder.Entity<Ticket>().HasQueryFilter(x => x.Venue.IsOpen);
@@ -148,8 +151,8 @@ public abstract class FindForUpdateDatabaseTests<TFixture>(TFixture fixture)
         var ticket = await SeedAsync();
         var other = await SeedAsync();
         await using var dbContext = fixture.CreateDbContext();
-        Task<bool> TryUpdateTicketAsync(UuidV7 id) =>
-            TryUpdateAsync(x => x.Tickets.Where(t => t.Id == id).ExecuteUpdateAsync(s => s.SetProperty(t => t.Count, 9), CancellationToken));
+        Task<bool> TryUpdateTicketAsync(Ticket target) =>
+            TryUpdateAsync(x => x.Tickets.Where(t => t.Code == target.Code).ExecuteUpdateAsync(s => s.SetProperty(t => t.Count, 9), CancellationToken));
 
         await using (var transaction = await dbContext.Database.BeginTransactionAsync(CancellationToken))
         {
@@ -158,8 +161,8 @@ public abstract class FindForUpdateDatabaseTests<TFixture>(TFixture fixture)
 
             Assert.Equal(ticket.Id, locked!.Id);
             Assert.Single(locked.Notes);
-            Assert.False(await TryUpdateTicketAsync(ticket.Id));
-            Assert.True(await TryUpdateTicketAsync(other.Id));
+            Assert.False(await TryUpdateTicketAsync(ticket));
+            Assert.True(await TryUpdateTicketAsync(other));
             var noteId = ticket.Notes[0].Id;
             Assert.True(await TryUpdateAsync(x => x.Set<TicketNote>().Where(n => n.Id == noteId).ExecuteUpdateAsync(s => s.SetProperty(n => n.Text, "changed"), CancellationToken)));
             var venueId = ticket.Venue.Id;
@@ -167,7 +170,7 @@ public abstract class FindForUpdateDatabaseTests<TFixture>(TFixture fixture)
             await transaction.CommitAsync(CancellationToken);
         }
 
-        Assert.True(await TryUpdateTicketAsync(ticket.Id));
+        Assert.True(await TryUpdateTicketAsync(ticket));
     }
 
     [Fact]

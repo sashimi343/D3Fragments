@@ -39,8 +39,8 @@ public sealed class BookRepository(LibraryDbContext dbContext)
 独自の取得メソッドでも `AggregateQuery` を使ってください。そうすれば、集約に子エンティティを追加したときに `AggregateQuery` だけを直せば済みます。
 
 `FindAsync` は、集約がすでに追跡されていても、毎回データベースに問い合わせます。
-ただし、追跡中のエンティティの値は、問い合わせの結果では上書きされません。
 そのため、`Add` で追加してまだ保存していない集約は見つかりません。
+なお、追跡中のエンティティの値は、問い合わせの結果では上書きされません。
 
 ### 集約をロックして取得する
 
@@ -78,7 +78,7 @@ reservations.Add(new Reservation(member.Id, command.BookId));
 
 #### 楽観ロックと使い分ける
 
-集約の同時更新は`Version` による楽観ロックで検出できます（[楽観的同時実行制御](01-dbcontext.md#楽観的同時実行制御)）。
+集約の同時更新は `Version` による楽観ロックで検出できます（[楽観的同時実行制御](01-dbcontext.md#楽観的同時実行制御)）。
 まず楽観ロックを使い、それでは足りない場合に `FindForUpdateAsync` を使ってください。
 
 | 場面 | 方法 |
