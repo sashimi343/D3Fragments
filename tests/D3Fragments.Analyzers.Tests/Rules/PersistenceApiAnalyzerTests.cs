@@ -142,6 +142,75 @@ public sealed class PersistenceApiAnalyzerTests
             Expect(DiagnosticDescriptors.DFR0013, 4, "DbContext.UpdateRange", "Shelf"));
     }
 
+    [Fact]
+    public async Task UpdateOrAttachForEnumerableOfEntities_ReportsDfr0013()
+    {
+        const string source = Types + """
+            public sealed class Importer(AppDbContext dbContext)
+            {
+                public void Import(Shelf shelf, IEnumerable<Shelf> shelves, AuditLog log, IEnumerable<AuditLog> logs)
+                {
+                    {|#0:dbContext.UpdateRange(shelves)|};
+                    {|#1:dbContext.AttachRange(shelves.Where(x => x.Version > 1))|};
+                    {|#2:dbContext.UpdateRange([shelf])|};
+                    {|#3:dbContext.AttachRange([log, .. shelves])|};
+                    dbContext.UpdateRange(logs);
+                    dbContext.AttachRange([log, .. logs]);
+                }
+            }
+            """;
+
+        await Verifier.VerifyAsync(source, All,
+            Expect(DiagnosticDescriptors.DFR0013, 0, "DbContext.UpdateRange", "Shelf"),
+            Expect(DiagnosticDescriptors.DFR0013, 1, "DbContext.AttachRange", "Shelf"),
+            Expect(DiagnosticDescriptors.DFR0013, 2, "DbContext.UpdateRange", "Shelf"),
+            Expect(DiagnosticDescriptors.DFR0013, 3, "DbContext.AttachRange", "Shelf"));
+    }
+
+    [Fact]
+    public async Task UpdateOrAttachForTypeParameterConstrainedToEntity_ReportsDfr0013()
+    {
+        const string source = Types + """
+            public abstract class AppRepository<T>(AppDbContext dbContext) : RepositoryBase<AppDbContext, T>(dbContext) where T : AggregateRoot
+            {
+                public void Save(T value, IEnumerable<T> values)
+                {
+                    {|#0:Set.Update(value)|};
+                    {|#1:Set.AttachRange(values)|};
+                    {|#2:DbContext.Attach(value)|};
+                    {|#3:DbContext.UpdateRange(values)|};
+                }
+
+                public void SaveDerived<TDerived>(TDerived value) where TDerived : T => {|#4:DbContext.Update(value)|};
+            }
+            """;
+
+        await Verifier.VerifyAsync(source, All,
+            Expect(DiagnosticDescriptors.DFR0013, 0, "DbSet.Update", "T"),
+            Expect(DiagnosticDescriptors.DFR0013, 1, "DbSet.AttachRange", "T"),
+            Expect(DiagnosticDescriptors.DFR0013, 2, "DbContext.Attach", "T"),
+            Expect(DiagnosticDescriptors.DFR0013, 3, "DbContext.UpdateRange", "T"),
+            Expect(DiagnosticDescriptors.DFR0013, 4, "DbContext.Update", "TDerived"));
+    }
+
+    // 自身を要素とするコレクションに制約された型引数でも、判定が無限に再帰しない
+    [Fact]
+    public async Task UpdateOrAttachForTypeParameterNotConstrainedToEntity_ReportsNothing()
+    {
+        const string source = Types + """
+            public class LogBase { }
+
+            public sealed class Importer(AppDbContext dbContext)
+            {
+                public void Unconstrained<T>(T value) where T : class => dbContext.Update(value);
+                public void NonEntity<T>(T value) where T : LogBase => dbContext.Attach(value);
+                public void Recursive<T>(T value) where T : class, IEnumerable<T> => dbContext.Update(value);
+            }
+            """;
+
+        await Verifier.VerifyAsync(source, All);
+    }
+
     // エンティティ以外の型（キーをDB側で採番するテーブル等）と、同名のドメインメソッドは対象外
     [Fact]
     public async Task UpdateForNonEntityOrDomainMethod_ReportsNothing()
