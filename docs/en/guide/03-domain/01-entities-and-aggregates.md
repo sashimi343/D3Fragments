@@ -124,6 +124,7 @@ Whether an aggregate can be deleted should be decided by the aggregate itself.
 In D3Fragments, a repository's `Delete` takes a `DeletionToken<T>` instead of an ID.
 A `DeletionToken<T>` can only be issued by the aggregate root's `IssueDeletionToken`.
 Therefore, an aggregate cannot be deleted without passing its deletion rules.
+Passing an aggregate directly to EF Core's `Remove` or `RemoveRange` bypasses the deletion rules, so the analyzer reports a warning ([DFR0021](../../analyzers/DFR0021.md)).
 
 ```csharp
 public sealed class Book : AggregateRoot
@@ -152,6 +153,51 @@ public sealed class Book : AggregateRoot
 var book = await books.FindOrThrowAsync(request.BookId, cancellationToken);
 books.Delete(book.IssueDeletionToken());
 ```
+
+### Adding and deleting multiple aggregates
+
+To add or delete multiple aggregates, call `Add` or `Delete` for each of them.
+The calls themselves do not save anything; the changes are saved together when the command completes.
+
+```csharp
+foreach (var book in await books.FindByShelfAsync(request.ShelfId, cancellationToken))
+{
+    books.Delete(book.IssueDeletionToken());
+}
+```
+
+To add a large number of aggregates, such as registering a notification for every user, use `AddRangeImmediateAsync` ([Adding a large number of aggregates](../05-efcore/02-repositories.md#adding-a-large-number-of-aggregates)).
+
+### Doing nothing if the aggregate has already been deleted
+
+In some cases, such as deleting an expired reservation, you want to finish without doing anything if another process has already deleted the same aggregate.
+In this case, write a handler that returns when the aggregate is not found, and add `IRetryOnConflict` to the command.
+
+```csharp
+public sealed record DeleteExpiredReservationCommand(UuidV7 ReservationId) : ICommand, IRetryOnConflict;
+
+public sealed class DeleteExpiredReservationCommandHandler(IReservationRepository reservations)
+    : IRequestHandler<DeleteExpiredReservationCommand>
+{
+    public async Task HandleAsync(DeleteExpiredReservationCommand request, CancellationToken cancellationToken)
+    {
+        var reservation = await reservations.FindAsync(request.ReservationId, cancellationToken);
+        if (reservation is null)
+        {
+            // Another process has already deleted it
+            return;
+        }
+
+        reservations.Delete(reservation.IssueDeletionToken());
+    }
+}
+```
+
+Another process may also delete the aggregate after `FindAsync` retrieves it and before it is saved.
+In this case, a conflict occurs on saving, and `IRetryOnConflict` executes the handler again.
+The handler does not find the aggregate this time, so it finishes without doing anything.
+
+The whole handler is executed again on a retry, so if the handler calls an external API, check the notes in [Retrying on conflict](../04-application/02-pipeline-and-transactions.md#retrying-on-conflict).
 
 ## Related APIs
 

@@ -9,6 +9,7 @@ namespace D3Fragments.Analyzers.Rules;
 
 // DFR0012: 保存・トランザクション操作 / DFR0013: エンティティに対する Update・Attach / DFR0014: リポジトリでの変更追跡の無効化
 // DFR0020: リポジトリで ExecuteImmediateAsync を経由しない即時の操作（ExecuteUpdate・ExecuteDelete・ExecuteSql*）
+// DFR0021: DeletionToken を経由しない集約の Remove・RemoveRange
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class PersistenceApiAnalyzer : DiagnosticAnalyzer
 {
@@ -21,6 +22,8 @@ public sealed class PersistenceApiAnalyzer : DiagnosticAnalyzer
 
     private static readonly ImmutableHashSet<string> UpdateMethods = ImmutableHashSet.Create("Update", "UpdateRange", "Attach", "AttachRange");
 
+    private static readonly ImmutableHashSet<string> RemoveMethods = ImmutableHashSet.Create("Remove", "RemoveRange");
+
     private static readonly ImmutableHashSet<string> NoTrackingMethods = ImmutableHashSet.Create("AsNoTracking", "AsNoTrackingWithIdentityResolution");
 
     private static readonly ImmutableHashSet<string> BulkMethods = ImmutableHashSet.Create("ExecuteUpdate", "ExecuteUpdateAsync", "ExecuteDelete", "ExecuteDeleteAsync");
@@ -30,7 +33,7 @@ public sealed class PersistenceApiAnalyzer : DiagnosticAnalyzer
         ModuleLayerType.Application_PipelineBehavior, ModuleLayerType.Infrastructure_DbContext, ModuleLayerType.Infrastructure_UnitOfWork);
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        ImmutableArray.Create(DiagnosticDescriptors.DFR0012, DiagnosticDescriptors.DFR0013, DiagnosticDescriptors.DFR0014, DiagnosticDescriptors.DFR0020);
+        ImmutableArray.Create(DiagnosticDescriptors.DFR0012, DiagnosticDescriptors.DFR0013, DiagnosticDescriptors.DFR0014, DiagnosticDescriptors.DFR0020, DiagnosticDescriptors.DFR0021);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -70,10 +73,17 @@ public sealed class PersistenceApiAnalyzer : DiagnosticAnalyzer
                 DiagnosticDescriptors.DFR0012, location, from.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat), methodName));
         }
 
-        if (UpdateMethods.Contains(method.Name) && FindUpdatedEntity(invocation, knownTypes) is { } entity)
+        if (UpdateMethods.Contains(method.Name) && FindTargetEntity(invocation, knownTypes, knownTypes.EntityBase) is { } entity)
         {
             context.ReportDiagnostic(Diagnostic.Create(
                 DiagnosticDescriptors.DFR0013, location, methodName, entity.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)));
+        }
+
+        if (RemoveMethods.Contains(method.Name) && !RemovesTokenEntity(invocation, knownTypes)
+            && FindTargetEntity(invocation, knownTypes, knownTypes.AggregateRoot) is { } aggregate)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(
+                DiagnosticDescriptors.DFR0021, location, methodName, aggregate.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)));
         }
 
         if (fromLayer == ModuleLayerType.Infrastructure_RepositoryImplementation && DisablesTracking(invocation, knownTypes))
@@ -127,8 +137,22 @@ public sealed class PersistenceApiAnalyzer : DiagnosticAnalyzer
             || (TransactionMethods.Contains(method.Name) && receiver.Implements(knownTypes.IDbContextTransaction));
     }
 
-    // Update・Attach の対象がエンティティ（EntityBase<TId> の派生型）の場合、その型を返す
-    private static ITypeSymbol? FindUpdatedEntity(IInvocationOperation invocation, KnownTypes knownTypes)
+    // Remove(token.Entity) の形かどうか。変数に代入した値や RemoveRange の要素は追跡しない
+    private static bool RemovesTokenEntity(IInvocationOperation invocation, KnownTypes knownTypes)
+    {
+        if (invocation.TargetMethod.Name != "Remove" || invocation.Arguments.Length != 1)
+        {
+            return false;
+        }
+
+        var value = invocation.Arguments[0].Value;
+        var operand = value is IConversionOperation conversion ? conversion.Operand : value;
+        return operand is IPropertyReferenceOperation { Property: { Name: "Entity" } property }
+            && SymbolEqualityComparer.Default.Equals(property.ContainingType.OriginalDefinition, knownTypes.DeletionToken);
+    }
+
+    // DbSet・DbContext のメソッドの対象が baseDefinition の派生型の場合、その型を返す
+    private static ITypeSymbol? FindTargetEntity(IInvocationOperation invocation, KnownTypes knownTypes, INamedTypeSymbol? baseDefinition)
     {
         var method = invocation.TargetMethod;
         var receiver = ReceiverType(method);
@@ -149,7 +173,7 @@ public sealed class PersistenceApiAnalyzer : DiagnosticAnalyzer
             return null;
         }
 
-        return targets.FirstOrDefault(t => t.InheritsFrom(knownTypes.EntityBase));
+        return targets.FirstOrDefault(t => t.InheritsFrom(baseDefinition));
     }
 
     private static IEnumerable<ITypeSymbol> ArgumentTypes(IOperation value)

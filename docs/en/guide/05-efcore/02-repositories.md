@@ -98,6 +98,7 @@ To change them, get them again, for example with `FindAsync`.
 - Load child entities: the default `AggregateQuery` does not load child entities. If the aggregate has child entities, override `AggregateQuery` and load them with `Include` ([DFR0015](../../analyzers/DFR0015.md)).
 - Do not disable change tracking: changes to an aggregate retrieved with `AsNoTracking()` are not tracked, so they are lost without any error ([DFR0014](../../analyzers/DFR0014.md)).
 - Do not call `Update` or `Attach`: entities whose ID is already assigned are treated as existing rows, and child entities may not be saved correctly ([DFR0013](../../analyzers/DFR0013.md)).
+- Do not delete aggregates directly with `Remove` or `RemoveRange`: the deletion rules of the aggregate are not checked. Pass a `DeletionToken` to `Delete` ([DFR0021](../../analyzers/DFR0021.md)).
 - Execute immediate operations inside `ExecuteImmediateAsync`: otherwise they run before the pending changes are saved, and outside a transaction they are committed at once ([DFR0020](../../analyzers/DFR0020.md)).
 
 ## Paging

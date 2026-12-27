@@ -162,6 +162,89 @@ public sealed class PersistenceApiAnalyzerTests
     }
 
     [Fact]
+    public async Task RemovingAggregateWithoutToken_ReportsDfr0021()
+    {
+        const string source = Types + """
+            public sealed class ShelfRepository(AppDbContext dbContext) : RepositoryBase<AppDbContext, Shelf>(dbContext), IShelfRepository
+            {
+                public void DeleteAll(Shelf shelf, List<Shelf> shelves, DeletionToken<Shelf> token, List<DeletionToken<Shelf>> tokens)
+                {
+                    {|#0:Set.Remove(shelf)|};
+                    {|#1:DbContext.Remove(shelf)|};
+                    {|#2:DbContext.Remove<Shelf>(shelf)|};
+                    {|#3:Set.RemoveRange(shelves)|};
+                    {|#4:DbContext.RemoveRange(shelves)|};
+                    {|#5:DbContext.RemoveRange(shelf, shelf)|};
+                    {|#6:Set.RemoveRange(tokens.Select(x => x.Entity))|};
+                    {|#7:Set.RemoveRange(token.Entity)|};
+                    var entity = token.Entity;
+                    {|#8:Set.Remove(entity)|};
+                }
+            }
+            """;
+
+        await Verifier.VerifyAsync(source, All,
+            Expect(DiagnosticDescriptors.DFR0021, 0, "DbSet.Remove", "Shelf"),
+            Expect(DiagnosticDescriptors.DFR0021, 1, "DbContext.Remove", "Shelf"),
+            Expect(DiagnosticDescriptors.DFR0021, 2, "DbContext.Remove", "Shelf"),
+            Expect(DiagnosticDescriptors.DFR0021, 3, "DbSet.RemoveRange", "Shelf"),
+            Expect(DiagnosticDescriptors.DFR0021, 4, "DbContext.RemoveRange", "Shelf"),
+            Expect(DiagnosticDescriptors.DFR0021, 5, "DbContext.RemoveRange", "Shelf"),
+            Expect(DiagnosticDescriptors.DFR0021, 6, "DbSet.RemoveRange", "Shelf"),
+            Expect(DiagnosticDescriptors.DFR0021, 7, "DbSet.RemoveRange", "Shelf"),
+            Expect(DiagnosticDescriptors.DFR0021, 8, "DbSet.Remove", "Shelf"));
+    }
+
+    // DeletionToken 以外の型の Entity プロパティは、削除ルールを通った証明にならない
+    [Fact]
+    public async Task NonRepositoryRemovingAggregateOrEntityOfOtherType_ReportsDfr0021()
+    {
+        const string source = Types + """
+            public sealed record Holder(Shelf Entity);
+            public sealed class ShelfCleaner(AppDbContext dbContext)
+            {
+                public void Clean(Shelf shelf, Holder holder)
+                {
+                    {|#0:dbContext.Shelves.Remove(shelf)|};
+                    {|#1:dbContext.Remove(holder.Entity)|};
+                }
+            }
+            """;
+
+        await Verifier.VerifyAsync(source, All,
+            Expect(DiagnosticDescriptors.DFR0021, 0, "DbSet.Remove", "Shelf"),
+            Expect(DiagnosticDescriptors.DFR0021, 1, "DbContext.Remove", "Shelf"));
+    }
+
+    [Fact]
+    public async Task RemovingTokenEntityOrNonAggregate_ReportsNothing()
+    {
+        const string source = Types + """
+            public sealed class Book : Entity { }
+            public sealed class ShelfRepository(AppDbContext dbContext) : RepositoryBase<AppDbContext, Shelf>(dbContext), IShelfRepository
+            {
+                public override void Delete(DeletionToken<Shelf> token)
+                {
+                    Set.Remove(token.Entity);
+                    DbContext.Remove(token.Entity);
+                    DbContext.Remove((object)token.Entity);
+                    base.Delete(token);
+                }
+
+                public void DeleteOthers(Book book, AuditLog log, List<AuditLog> logs, List<Shelf> shelves, Shelf shelf)
+                {
+                    DbContext.Remove(book);
+                    DbContext.Remove(log);
+                    DbContext.Logs.RemoveRange(logs);
+                    shelves.Remove(shelf);
+                }
+            }
+            """;
+
+        await Verifier.VerifyAsync(source, All);
+    }
+
+    [Fact]
     public async Task RepositoryDisablingTracking_ReportsDfr0014()
     {
         const string source = Types + """
@@ -282,6 +365,7 @@ public sealed class PersistenceApiAnalyzerTests
                 public Task SeedAsync(Shelf shelf)
                 {
                     dbContext.Update(shelf);
+                    dbContext.Remove(shelf);
                     return dbContext.SaveChangesAsync();
                 }
             }

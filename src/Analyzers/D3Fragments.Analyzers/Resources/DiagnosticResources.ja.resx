@@ -138,4 +138,10 @@
   <data name="DFR0020_MessageFormat" xml:space="preserve">
     <value>リポジトリ '{0}' は '{1}' を ExecuteImmediateAsync の中で呼び出すべきです。そうしないと未保存の変更より先に実行され、トランザクションの外ではその場で確定します</value>
   </data>
+  <data name="DFR0021_Title" xml:space="preserve">
+    <value>集約は DeletionToken を経由して削除してください</value>
+  </data>
+  <data name="DFR0021_MessageFormat" xml:space="preserve">
+    <value>'{0}' は集約 '{1}' を、削除ルールを確認せずに削除します。集約が発行した DeletionToken を1件ずつリポジトリの Delete に渡してください</value>
+  </data>
 </root>
