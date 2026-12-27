@@ -9,7 +9,7 @@ using Microsoft.CodeAnalysis.Operations;
 namespace D3Fragments.Analyzers.Rules;
 
 // DFR0012: 保存・トランザクション操作 / DFR0013: エンティティに対する Update・Attach / DFR0014: リポジトリでの変更追跡の無効化
-// DFR0020: リポジトリで ExecuteImmediateAsync を経由しない即時の操作（ExecuteUpdate・ExecuteDelete・ExecuteSql*）
+// DFR0020: リポジトリで ExecuteImmediateAsync を経由しない即時の操作（ExecuteUpdate・ExecuteDelete・ExecuteSql*）と、生のコマンドを実行できる GetDbConnection
 // DFR0021: DeletionToken を経由しない集約の Remove・RemoveRange
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class PersistenceApiAnalyzer : DiagnosticAnalyzer
@@ -102,7 +102,7 @@ public sealed class PersistenceApiAnalyzer : DiagnosticAnalyzer
 
     private static bool IsImmediateOperation(IMethodSymbol method, KnownTypes knownTypes) =>
         (BulkMethods.Contains(method.Name) && SymbolEqualityComparer.Default.Equals(method.ContainingType, knownTypes.EntityFrameworkQueryableExtensions))
-        || (method.Name.StartsWith("ExecuteSql", StringComparison.Ordinal) && SymbolEqualityComparer.Default.Equals(method.ContainingType, knownTypes.RelationalDatabaseFacadeExtensions));
+        || ((method.Name.StartsWith("ExecuteSql", StringComparison.Ordinal) || method.Name == "GetDbConnection") && SymbolEqualityComparer.Default.Equals(method.ContainingType, knownTypes.RelationalDatabaseFacadeExtensions));
 
     // RepositoryBase.ExecuteImmediateAsync の引数のラムダの中（入れ子のラムダを含む）での呼び出しかどうか。
     // ラムダから呼んだ別のメソッドの中の呼び出しは判定できない

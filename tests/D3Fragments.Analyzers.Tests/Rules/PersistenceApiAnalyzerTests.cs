@@ -470,6 +470,56 @@ public sealed class PersistenceApiAnalyzerTests
     }
 
     [Fact]
+    public async Task RepositoryGettingDbConnectionDirectly_ReportsDfr0020()
+    {
+        const string source = Types + """
+            public sealed class ShelfRepository(AppDbContext dbContext) : RepositoryBase<AppDbContext, Shelf>(dbContext), IShelfRepository
+            {
+                public async Task RunAsync(CancellationToken cancellationToken)
+                {
+                    await using var command = {|#0:DbContext.Database.GetDbConnection()|}.CreateCommand();
+                    await using var other = {|#1:RelationalDatabaseFacadeExtensions.GetDbConnection(DbContext.Database)|}.CreateCommand();
+                }
+            }
+            """;
+
+        await Verifier.VerifyAsync(source, All,
+            Expect(DiagnosticDescriptors.DFR0020, 0, "ShelfRepository", "GetDbConnection"),
+            Expect(DiagnosticDescriptors.DFR0020, 1, "ShelfRepository", "GetDbConnection"));
+    }
+
+    [Fact]
+    public async Task RepositoryGettingDbConnectionInsideExecuteImmediate_ReportsNothing()
+    {
+        const string source = Types + """
+            public sealed class ShelfRepository(AppDbContext dbContext) : RepositoryBase<AppDbContext, Shelf>(dbContext), IShelfRepository
+            {
+                public Task<int> RunAsync(CancellationToken cancellationToken) =>
+                    ExecuteImmediateAsync(async ct =>
+                    {
+                        await using var command = DbContext.Database.GetDbConnection().CreateCommand();
+                        return await command.ExecuteNonQueryAsync(ct);
+                    }, cancellationToken);
+            }
+            """;
+
+        await Verifier.VerifyAsync(source, All);
+    }
+
+    [Fact]
+    public async Task QueryServiceGettingDbConnection_ReportsNothing()
+    {
+        const string source = Types + """
+            public sealed class ShelfQueryService(AppDbContext dbContext)
+            {
+                public string GetDatabaseName() => dbContext.Database.GetDbConnection().Database;
+            }
+            """;
+
+        await Verifier.VerifyAsync(source, All);
+    }
+
+    [Fact]
     public async Task RepositoryExecutingImmediateOperationInsideExecuteImmediate_ReportsNothing()
     {
         const string source = Types + """
