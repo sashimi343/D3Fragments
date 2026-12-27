@@ -123,7 +123,7 @@ public interface IBookRepository : IRepository<Book>
 削除できるかどうかは集約自身が判断するべきです。
 D3Fragments では、リポジトリの `Delete` は ID ではなく `DeletionToken<T>` を受け取ります。
 `DeletionToken<T>` は、集約ルートの `IssueDeletionToken` からしか発行できません。
-そのため、集約の削除ルールを通らずに削除することはできません。
+そのため、リポジトリの `Delete` では、集約の削除ルールを通らずに削除することはできません。
 EF Core の `Remove`・`RemoveRange` に集約を直接渡すと削除ルールを通らないため、アナライザが警告します（[DFR0021](../../analyzers/DFR0021.md)）。
 
 ```csharp

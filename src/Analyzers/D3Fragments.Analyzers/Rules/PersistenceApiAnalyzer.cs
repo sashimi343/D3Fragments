@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using D3Fragments.Analyzers.Common;
 using D3Fragments.Analyzers.Models;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -80,7 +81,7 @@ public sealed class PersistenceApiAnalyzer : DiagnosticAnalyzer
         }
 
         if (RemoveMethods.Contains(method.Name) && !RemovesTokenEntity(invocation, knownTypes)
-            && TargetTypes(invocation, knownTypes).Select(t => FindAggregate(t, knownTypes)).FirstOrDefault(t => t is not null) is { } aggregate)
+            && FindRemovedAggregate(invocation, knownTypes) is { } aggregate)
         {
             context.ReportDiagnostic(Diagnostic.Create(
                 DiagnosticDescriptors.DFR0021, location, methodName, aggregate.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)));
@@ -151,13 +152,42 @@ public sealed class PersistenceApiAnalyzer : DiagnosticAnalyzer
             && SymbolEqualityComparer.Default.Equals(property.ContainingType.OriginalDefinition, knownTypes.DeletionToken);
     }
 
-    // 集約ルートの型、集約ルートに制約された型引数、またはそれらの IEnumerable<T> の場合、集約ルートの型（型引数）を返す
-    private static ITypeSymbol? FindAggregate(ITypeSymbol type, KnownTypes knownTypes) => type switch
+    // Remove・RemoveRange の対象が集約ルートの型、または集約ルートに制約された型引数の場合、その型を返す
+    private static ITypeSymbol? FindRemovedAggregate(IInvocationOperation invocation, KnownTypes knownTypes)
     {
-        ITypeParameterSymbol parameter => parameter.ConstraintTypes.Any(t => FindAggregate(t, knownTypes) is not null) ? parameter : null,
-        INamedTypeSymbol named when IsEnumerableOfT(named) => FindAggregate(named.TypeArguments[0], knownTypes),
-        _ => type.InheritsFrom(knownTypes.AggregateRoot) ? type : null,
-    };
+        var targets = TargetTypes(invocation, knownTypes).ToList();
+        if (targets.Count == 0)
+        {
+            return null;
+        }
+
+        // IEnumerable<T> の要素を調べるのは1段だけにする。制約の中でも調べると T : IEnumerable<T> で無限に再帰する
+        return targets
+            .Concat(CollectionExpressionTypes(invocation))
+            .Select(t => t is INamedTypeSymbol named && IsEnumerableOfT(named) ? named.TypeArguments[0] : t)
+            .FirstOrDefault(t => IsAggregate(t, knownTypes));
+    }
+
+    // 型引数どうしの循環はコンパイルエラーになるため、制約を辿る再帰は必ず終わる
+    private static bool IsAggregate(ITypeSymbol type, KnownTypes knownTypes) =>
+        type is ITypeParameterSymbol parameter
+            ? parameter.ConstraintTypes.Any(t => IsAggregate(t, knownTypes))
+            : type.InheritsFrom(knownTypes.AggregateRoot);
+
+    // 引数のコレクション式（[a, .. b]）の要素の型を返す。式全体の型は引数の型（object のコレクション）になるため、要素の式から調べる
+    private static IEnumerable<ITypeSymbol> CollectionExpressionTypes(IInvocationOperation invocation) =>
+        invocation.Arguments
+            .Select(a => (a.Syntax as ArgumentSyntax)?.Expression)
+            .OfType<CollectionExpressionSyntax>()
+            .SelectMany(c => c.Elements)
+            .Select(e => e switch
+            {
+                ExpressionElementSyntax element => element.Expression,
+                SpreadElementSyntax spread => spread.Expression,
+                _ => null,
+            })
+            .OfType<ExpressionSyntax>()
+            .SelectMany(e => WithElementType(invocation.SemanticModel?.GetTypeInfo(e).Type));
 
     // DbSet・DbContext のメソッドの対象の型を返す。それ以外の型のメソッドの場合は空
     private static IEnumerable<ITypeSymbol> TargetTypes(IInvocationOperation invocation, KnownTypes knownTypes)
@@ -188,14 +218,18 @@ public sealed class PersistenceApiAnalyzer : DiagnosticAnalyzer
             return initializer.ElementValues.SelectMany(ArgumentTypes);
         }
 
-        return operand.Type switch
+        return WithElementType(operand.Type);
+    }
+
+    // 配列は要素の型、コレクションはその型と要素の型を返す
+    private static IEnumerable<ITypeSymbol> WithElementType(ITypeSymbol? type) =>
+        type switch
         {
             IArrayTypeSymbol array => [array.ElementType],
             INamedTypeSymbol named when named.AllInterfaces.FirstOrDefault(IsEnumerableOfT) is { } enumerable => [named, enumerable.TypeArguments[0]],
-            { } type => [type],
+            { } other => [other],
             null => [],
         };
-    }
 
     private static bool IsEnumerableOfT(INamedTypeSymbol type) =>
         type.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T;

@@ -123,7 +123,7 @@ They can break the consistency of the aggregate, so the analyzers warn about the
 Whether an aggregate can be deleted should be decided by the aggregate itself.
 In D3Fragments, a repository's `Delete` takes a `DeletionToken<T>` instead of an ID.
 A `DeletionToken<T>` can only be issued by the aggregate root's `IssueDeletionToken`.
-Therefore, an aggregate cannot be deleted without passing its deletion rules.
+Therefore, `Delete` of a repository cannot delete an aggregate without passing its deletion rules.
 Passing an aggregate directly to EF Core's `Remove` or `RemoveRange` bypasses the deletion rules, so the analyzer reports a warning ([DFR0021](../../analyzers/DFR0021.md)).
 
 ```csharp

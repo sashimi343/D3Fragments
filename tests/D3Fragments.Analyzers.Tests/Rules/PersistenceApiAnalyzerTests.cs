@@ -227,12 +227,37 @@ public sealed class PersistenceApiAnalyzerTests
                     {|#0:dbContext.RemoveRange(shelves)|};
                     {|#1:dbContext.RemoveRange(shelves.Where(x => x.Version > 1))|};
                 }
+
+                public void CleanCollectionExpressions(Shelf shelf, IEnumerable<Shelf> shelves, AuditLog log)
+                {
+                    {|#2:dbContext.RemoveRange([shelf, shelf])|};
+                    {|#3:dbContext.RemoveRange([.. shelves])|};
+                    {|#4:dbContext.RemoveRange([log, .. shelves])|};
+                    dbContext.RemoveRange([log]);
+                }
             }
             """;
 
         await Verifier.VerifyAsync(source, All,
             Expect(DiagnosticDescriptors.DFR0021, 0, "DbContext.RemoveRange", "Shelf"),
-            Expect(DiagnosticDescriptors.DFR0021, 1, "DbContext.RemoveRange", "Shelf"));
+            Expect(DiagnosticDescriptors.DFR0021, 1, "DbContext.RemoveRange", "Shelf"),
+            Expect(DiagnosticDescriptors.DFR0021, 2, "DbContext.RemoveRange", "Shelf"),
+            Expect(DiagnosticDescriptors.DFR0021, 3, "DbContext.RemoveRange", "Shelf"),
+            Expect(DiagnosticDescriptors.DFR0021, 4, "DbContext.RemoveRange", "Shelf"));
+    }
+
+    // 自身を要素とするコレクションに制約された型引数でも、判定が無限に再帰しない
+    [Fact]
+    public async Task RemovingTypeParameterWithRecursiveConstraint_ReportsNothing()
+    {
+        const string source = Types + """
+            public sealed class Cleaner(AppDbContext dbContext)
+            {
+                public void Clean<T>(T value) where T : class, IEnumerable<T> => dbContext.Remove(value);
+            }
+            """;
+
+        await Verifier.VerifyAsync(source, All);
     }
 
     // 共通の基底リポジトリのように、対象の型が型引数の場合は制約で判定する
