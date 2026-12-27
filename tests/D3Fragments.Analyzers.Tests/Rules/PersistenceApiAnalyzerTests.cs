@@ -146,14 +146,17 @@ public sealed class PersistenceApiAnalyzerTests
     public async Task UpdateOrAttachForEnumerableOfEntities_ReportsDfr0013()
     {
         const string source = Types + """
+            public sealed class Book : Entity { }
+
             public sealed class Importer(AppDbContext dbContext)
             {
-                public void Import(Shelf shelf, IEnumerable<Shelf> shelves, AuditLog log, IEnumerable<AuditLog> logs)
+                public void Import(Shelf shelf, IEnumerable<Shelf> shelves, IEnumerable<Book> books, AuditLog log, IEnumerable<AuditLog> logs)
                 {
                     {|#0:dbContext.UpdateRange(shelves)|};
                     {|#1:dbContext.AttachRange(shelves.Where(x => x.Version > 1))|};
                     {|#2:dbContext.UpdateRange([shelf])|};
                     {|#3:dbContext.AttachRange([log, .. shelves])|};
+                    {|#4:dbContext.UpdateRange(books)|};
                     dbContext.UpdateRange(logs);
                     dbContext.AttachRange([log, .. logs]);
                 }
@@ -164,7 +167,8 @@ public sealed class PersistenceApiAnalyzerTests
             Expect(DiagnosticDescriptors.DFR0013, 0, "DbContext.UpdateRange", "Shelf"),
             Expect(DiagnosticDescriptors.DFR0013, 1, "DbContext.AttachRange", "Shelf"),
             Expect(DiagnosticDescriptors.DFR0013, 2, "DbContext.UpdateRange", "Shelf"),
-            Expect(DiagnosticDescriptors.DFR0013, 3, "DbContext.AttachRange", "Shelf"));
+            Expect(DiagnosticDescriptors.DFR0013, 3, "DbContext.AttachRange", "Shelf"),
+            Expect(DiagnosticDescriptors.DFR0013, 4, "DbContext.UpdateRange", "Book"));
     }
 
     [Fact]
@@ -182,6 +186,7 @@ public sealed class PersistenceApiAnalyzerTests
                 }
 
                 public void SaveDerived<TDerived>(TDerived value) where TDerived : T => {|#4:DbContext.Update(value)|};
+                public void SaveChild<TChild>(TChild value) where TChild : Entity => {|#5:DbContext.Attach(value)|};
             }
             """;
 
@@ -190,7 +195,8 @@ public sealed class PersistenceApiAnalyzerTests
             Expect(DiagnosticDescriptors.DFR0013, 1, "DbSet.AttachRange", "T"),
             Expect(DiagnosticDescriptors.DFR0013, 2, "DbContext.Attach", "T"),
             Expect(DiagnosticDescriptors.DFR0013, 3, "DbContext.UpdateRange", "T"),
-            Expect(DiagnosticDescriptors.DFR0013, 4, "DbContext.Update", "TDerived"));
+            Expect(DiagnosticDescriptors.DFR0013, 4, "DbContext.Update", "TDerived"),
+            Expect(DiagnosticDescriptors.DFR0013, 5, "DbContext.Attach", "TChild"));
     }
 
     // 自身を要素とするコレクションに制約された型引数でも、判定が無限に再帰しない
