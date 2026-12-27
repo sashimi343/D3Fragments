@@ -74,14 +74,14 @@ public sealed class PersistenceApiAnalyzer : DiagnosticAnalyzer
                 DiagnosticDescriptors.DFR0012, location, from.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat), methodName));
         }
 
-        if (UpdateMethods.Contains(method.Name) && TargetTypes(invocation, knownTypes).FirstOrDefault(t => t.InheritsFrom(knownTypes.EntityBase)) is { } entity)
+        if (UpdateMethods.Contains(method.Name) && FindTarget(invocation, knownTypes, knownTypes.EntityBase) is { } entity)
         {
             context.ReportDiagnostic(Diagnostic.Create(
                 DiagnosticDescriptors.DFR0013, location, methodName, entity.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)));
         }
 
         if (RemoveMethods.Contains(method.Name) && !RemovesTokenEntity(invocation, knownTypes)
-            && FindRemovedAggregate(invocation, knownTypes) is { } aggregate)
+            && FindTarget(invocation, knownTypes, knownTypes.AggregateRoot) is { } aggregate)
         {
             context.ReportDiagnostic(Diagnostic.Create(
                 DiagnosticDescriptors.DFR0021, location, methodName, aggregate.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)));
@@ -152,27 +152,15 @@ public sealed class PersistenceApiAnalyzer : DiagnosticAnalyzer
             && SymbolEqualityComparer.Default.Equals(property.ContainingType.OriginalDefinition, knownTypes.DeletionToken);
     }
 
-    // Remove・RemoveRange の対象が集約ルートの型、または集約ルートに制約された型引数の場合、その型を返す
-    private static ITypeSymbol? FindRemovedAggregate(IInvocationOperation invocation, KnownTypes knownTypes)
-    {
-        var targets = TargetTypes(invocation, knownTypes).ToList();
-        if (targets.Count == 0)
-        {
-            return null;
-        }
-
-        // IEnumerable<T> の要素を調べるのは1段だけにする。制約の中でも調べると T : IEnumerable<T> で無限に再帰する
-        return targets
-            .Concat(CollectionExpressionTypes(invocation))
-            .Select(t => t is INamedTypeSymbol named && IsEnumerableOfT(named) ? named.TypeArguments[0] : t)
-            .FirstOrDefault(t => IsAggregate(t, knownTypes));
-    }
+    // 対象の型のうち、baseDefinition の派生型、または派生型に制約された型引数を返す
+    private static ITypeSymbol? FindTarget(IInvocationOperation invocation, KnownTypes knownTypes, INamedTypeSymbol? baseDefinition) =>
+        TargetTypes(invocation, knownTypes).FirstOrDefault(t => IsOrConstrainedTo(t, baseDefinition));
 
     // 型引数どうしの循環はコンパイルエラーになるため、制約を辿る再帰は必ず終わる
-    private static bool IsAggregate(ITypeSymbol type, KnownTypes knownTypes) =>
+    private static bool IsOrConstrainedTo(ITypeSymbol type, INamedTypeSymbol? baseDefinition) =>
         type is ITypeParameterSymbol parameter
-            ? parameter.ConstraintTypes.Any(t => IsAggregate(t, knownTypes))
-            : type.InheritsFrom(knownTypes.AggregateRoot);
+            ? parameter.ConstraintTypes.Any(t => IsOrConstrainedTo(t, baseDefinition))
+            : type.InheritsFrom(baseDefinition);
 
     // 引数のコレクション式（[a, .. b]）の要素の型を返す。式全体の型は引数の型（object のコレクション）になるため、要素の式から調べる
     private static IEnumerable<ITypeSymbol> CollectionExpressionTypes(IInvocationOperation invocation) =>
@@ -204,7 +192,7 @@ public sealed class PersistenceApiAnalyzer : DiagnosticAnalyzer
             // 非ジェネリックのオーバーロード（object 型の引数）は、実引数の静的な型で判定する
             return method.IsGenericMethod
                 ? method.TypeArguments
-                : invocation.Arguments.SelectMany(a => ArgumentTypes(a.Value));
+                : invocation.Arguments.SelectMany(a => ArgumentTypes(a.Value)).Concat(CollectionExpressionTypes(invocation));
         }
 
         return [];
@@ -226,6 +214,8 @@ public sealed class PersistenceApiAnalyzer : DiagnosticAnalyzer
         type switch
         {
             IArrayTypeSymbol array => [array.ElementType],
+            // AllInterfaces は型自身を含まないため、IEnumerable<T> そのものは別に扱う
+            INamedTypeSymbol named when IsEnumerableOfT(named) => [named.TypeArguments[0]],
             INamedTypeSymbol named when named.AllInterfaces.FirstOrDefault(IsEnumerableOfT) is { } enumerable => [named, enumerable.TypeArguments[0]],
             { } other => [other],
             null => [],
