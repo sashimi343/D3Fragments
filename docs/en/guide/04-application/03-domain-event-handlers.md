@@ -66,6 +66,7 @@ Do not change entities directly in an after-commit handler.
 Such changes are not saved, and the fact that they were discarded is written to the error log.
 If you need to update the database, execute another Command from the handler.
 Because the commit has already completed, you can execute it in the same scope with `IRequestExecutor<TRequest, TResponse>`.
+However, execute a Command in a separate scope if it uses `FindForUpdateAsync` to lock an aggregate that the original Command loaded ([Things to note when locking](../05-efcore/02-repositories.md#things-to-note-when-locking)).
 
 The default dispatcher passes `CancellationToken.None` as `cancellationToken`.
 This prevents the caller's cancellation from interrupting the follow-up processing of committed changes.

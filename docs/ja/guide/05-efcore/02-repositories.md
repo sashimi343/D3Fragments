@@ -40,6 +40,99 @@ public sealed class BookRepository(LibraryDbContext dbContext)
 
 `FindAsync` は、集約がすでに追跡されていても、毎回データベースに問い合わせます。
 そのため、`Add` で追加してまだ保存していない集約は見つかりません。
+なお、追跡中のエンティティの値は、問い合わせの結果では上書きされません。
+
+### 集約をロックして取得する
+
+同じ集約を使う処理を1つずつ順番に実行したい場合は、リポジトリの取得メソッドで `FindForUpdateAsync` を使います。
+条件に合う集約を1件取得し、集約ルートの行をトランザクションが終わるまでロックします。
+
+```csharp
+// リポジトリ
+public Task<Member?> FindForUpdateAsync(UuidV7 id, CancellationToken cancellationToken) =>
+    FindForUpdateAsync(m => m.Id == id, cancellationToken);
+
+// Handler（Command には ITransactionalCommand を実装する）
+var member = await members.FindForUpdateAsync(command.MemberId, cancellationToken)
+    ?? throw new EntityNotFoundException(nameof(Member));
+
+// 同じ会員の処理はロックを待つため、数えてから追加するまでの間に、別の処理が予約を追加することはない
+if (await reservations.CountActiveAsync(member.Id, cancellationToken) >= 5)
+{
+    throw new DomainException(Error.Validation("予約は5件までです。"));
+}
+
+reservations.Add(new Reservation(member.Id, command.BookId));
+```
+
+`FindForUpdateAsync` は次のように動きます。
+
+- トランザクションの中でのみ実行できます。トランザクションの外で呼び出すと `InvalidOperationException` をスローします。このメソッドを使う Command には `ITransactionalCommand` を実装してください（[明示的なトランザクション](../04-application/02-pipeline-and-transactions.md#明示的なトランザクション)）。
+- 別のトランザクションが同じ集約をロックしている場合は、そのトランザクションが終わるまで待ち、データベースの最新の状態を返します。待っている間に集約が条件に合わなくなった場合は `null` を返します。
+- ロックするのは集約ルートの行だけです。子エンティティは `AggregateQuery` で読み込み、行はロックしません。
+- 集約は取得する前にロックしてください。`FindAsync` などで取得済みの集約や、一度ロックした集約を同じ `DbContext` でロックしようとすると、`InvalidOperationException` をスローします。取得済みのエンティティの値は、ロックした後の問い合わせの結果では上書きされないためです。
+- 条件に合う集約が複数ある場合は、`InvalidOperationException` をスローします。
+
+#### 楽観ロックと使い分ける
+
+集約の同時更新は `Version` による楽観ロックで検出できます（[楽観的同時実行制御](01-dbcontext.md#楽観的同時実行制御)）。
+まず楽観ロックを使い、それでは足りない場合に `FindForUpdateAsync` を使ってください。
+
+| 場面 | 方法 |
+|---|---|
+| 1つの集約を更新する | 楽観ロック。読み直してやり直せばよい Command には [`IRetryOnConflict`](../04-application/02-pipeline-and-transactions.md#競合したらやり直す) を追加する |
+| 「予約は1人5件まで」のように、件数を数えてから追加する | `FindForUpdateAsync` で会員などの親になる集約をロックする。新しい行を追加するだけでは競合が起きないため、楽観ロックでは防げない |
+| 同じ集約の更新が頻繁に競合し、やり直しが増える | `FindForUpdateAsync` |
+| やり直すと外部 API が二重に呼ばれる | `FindForUpdateAsync` でロックしてから外部 API を呼ぶ |
+
+#### ロックを使うときの注意
+
+- 同じ集約を使うすべての処理で `FindForUpdateAsync` を使ってください。`FindAsync` はロックを待たないため、`FindAsync` で取得する処理は順番に実行されません。
+- 集約ルートを取得せずに、子エンティティだけを先に取得しないでください。この場合は例外にならず、子エンティティの古い値が残ります。
+- 同じスコープで Command を続けて実行すると、前の Command で取得した集約が `DbContext` に残ります。Commit 後のハンドラなどから、同じ集約をロックする Command を実行する場合は、`IIsolatedRequestExecutor` を使ってください（[別のスコープで Command を実行する](../04-application/02-pipeline-and-transactions.md#別のスコープで-command-を実行する)）。
+- ロックは Commit かロールバックまで続きます。ロックしてから外部 API を呼ぶと、応答を待つ間も他の処理を待たせます。ロックしている時間を短くしてください。
+- 複数の集約をロックする場合は、すべての処理で同じ順番（ID の昇順など）にしてください。順番が違うと、互いのロックを待ち合うデッドロックが起き、データベースが一方の処理を失敗させます。
+- PostgreSQL では、ロックした行を外部キーで参照する行を別のトランザクションが追加する場合も、ロックが終わるまで待ちます。
+- ロックを待つ時間の上限は、データベースや接続の設定に従います。
+
+#### 対応するデータベース
+
+| データベース | ロックの方法 |
+|---|---|
+| PostgreSQL | `FOR UPDATE` |
+| SQL Server | `WITH (UPDLOCK, ROWLOCK)`。行の本体をロックするため、すべての列を取得する |
+| SQLite | ロック句を付けない。SQLite には行ロックがなく、書き込みトランザクションは同時に1つしか実行できない |
+
+PostgreSQL と SQL Server では、複数のテーブルに対応付けた TPC 継承の基底型を集約ルートにすると、行ロックを付けられないため例外になります。
+
+SQLite では、`BeginTransaction(deferred: true)` で開始した遅延トランザクションを使わないでください。
+最初の書き込みまで他のトランザクションを待たせないため、`FindForUpdateAsync` を使っても処理が順番に実行されません。
+EF Core が既定で開始するトランザクションは、遅延トランザクションではありません。
+
+それ以外のデータベースでは `NotSupportedException` をスローします。
+使用する場合は、リポジトリの共通の基底クラスで `AddRowLock` をオーバーライドしてください。
+引数は集約ルートの ID を取得する `SELECT` 文です。
+ロックした行を返す SQL にしてください。1行も返さない場合、`FindForUpdateAsync` は `null` を返します。
+
+```csharp
+protected override string AddRowLock(string selectSql) => selectSql + " FOR UPDATE";
+```
+
+> [!WARNING]
+> トランザクションの分離レベルは、クエリごとに Commit 済みの最新のデータを読む READ COMMITTED にしてください。
+> MySQL の既定の REPEATABLE READ では、ロックした後の読み込みでも、ロックを待つ前の古い値が返ることがあります。
+
+#### 別のテーブルの行をロックする
+
+集約ではないテーブルの行をロックする場合は、`ExecuteImmediateAsync` の中で SQL を実行してください。
+`Database.GetDbConnection()` で取得した接続からコマンドを直接実行すると、トランザクションの外でもエラーにならず、ロックがすぐに解放されます（[DFR0020](../../analyzers/DFR0020.md)）。
+
+```csharp
+public Task LockUserAsync(Guid userId, CancellationToken cancellationToken) =>
+    ExecuteImmediateAsync(
+        ct => DbContext.Database.ExecuteSqlAsync($"SELECT 1 FROM users WHERE id = {userId} FOR UPDATE", ct),
+        cancellationToken);
+```
 
 ### 即時の操作を実行する
 

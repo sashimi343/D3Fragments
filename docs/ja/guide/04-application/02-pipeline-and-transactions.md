@@ -54,6 +54,7 @@ public sealed record ReserveSeatCommand(UuidV7 SeatId, UuidV7 MemberId)
 
 リポジトリの `ExecuteImmediateAsync`（`ExecuteUpdate`・`ExecuteDelete`・`ExecuteSql*` などの即時の操作）を使う Command にも、`ITransactionalCommand` が必要です（[即時の操作を実行する](../05-efcore/02-repositories.md#即時の操作を実行する)）。
 大量の集約を追加する `AddRangeImmediateAsync` を使う Command も同じです（[大量の集約を追加する](../05-efcore/02-repositories.md#大量の集約を追加する)）。
+集約をロックして取得する `FindForUpdateAsync` を使う Command にも必要です（[集約をロックして取得する](../05-efcore/02-repositories.md#集約をロックして取得する)）。
 
 ## 失敗しても変更を保存する
 

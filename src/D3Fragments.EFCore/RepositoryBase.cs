@@ -1,5 +1,11 @@
+using System.Globalization;
+using System.Linq.Expressions;
+
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace D3Fragments.EFCore;
 
@@ -80,6 +86,97 @@ public abstract class RepositoryBase<TContext, TAggregate, TId>(TContext dbConte
         Set.AnyAsync(x => x.Id.Equals(id), cancellationToken);
 
     /// <summary>
+    ///     <para xml:lang="en">Finds the aggregate that satisfies a condition, locks the row of its root until the transaction ends, and returns its latest state in the database.</para>
+    ///     <para xml:lang="ja">条件に合う集約を検索し、集約ルートの行をトランザクションが終わるまでロックして、データベースの最新の状態で返す。</para>
+    /// </summary>
+    /// <remarks>
+    ///     <para xml:lang="en">If another transaction holds the lock, this method waits until that transaction ends. Only the row of the aggregate root is locked; child entities are loaded with <see cref="AggregateQuery"/> without locking their rows. Transactions are serialized only when all of them lock the same aggregate with this method.</para>
+    ///     <para xml:lang="ja">別のトランザクションがロックしている場合は、そのトランザクションが終わるまで待つ。ロックするのは集約ルートの行だけで、子エンティティは行をロックせずに<see cref="AggregateQuery"/>で読み込む。処理が直列になるのは、すべてのトランザクションがこのメソッドで同じ集約をロックする場合に限る。</para>
+    ///     <para xml:lang="en">Lock the aggregate before loading it. If <see cref="DbContext"/> already tracks the aggregate, this method throws an exception, because the values of tracked entities are not overwritten with the latest ones. If only a child entity has been loaded without its aggregate root, this is not detected, and the old values of the child entity remain. Pending changes of other aggregates are not saved.</para>
+    ///     <para xml:lang="ja">集約は、取得する前にロックすること。追跡中のエンティティの値は最新の値で上書きされないため、<see cref="DbContext"/>がすでに集約を追跡している場合は例外をスローする。集約ルートを取得せずに子エンティティだけを取得していた場合は検出できず、子エンティティの古い値が残る。他の集約の未保存の変更は保存しない。</para>
+    ///     <para xml:lang="en">PostgreSQL, SQL Server, and SQLite are supported. For other databases, override <see cref="AddRowLock"/>. The transaction must use an isolation level at which each query reads the latest committed data, such as READ COMMITTED.</para>
+    ///     <para xml:lang="ja">PostgreSQL・SQL Server・SQLiteに対応する。それ以外のデータベースでは<see cref="AddRowLock"/>をオーバーライドすること。トランザクションの分離レベルは、READ COMMITTEDなど、クエリごとにCommit済みの最新のデータを読むものにすること。</para>
+    /// </remarks>
+    /// <param name="predicate">
+    ///     <para xml:lang="en">The condition that identifies one aggregate.</para>
+    ///     <para xml:lang="ja">1件の集約を特定する条件。</para>
+    /// </param>
+    /// <param name="cancellationToken">
+    ///     <para xml:lang="en">A token to cancel the operation.</para>
+    ///     <para xml:lang="ja">操作をキャンセルするためのトークン。</para>
+    /// </param>
+    /// <returns>
+    ///     <para xml:lang="en">The locked aggregate, or null if no aggregate satisfies the condition, including when it no longer satisfies the condition after waiting for the lock.</para>
+    ///     <para xml:lang="ja">ロックした集約。条件に合う集約がない場合はnull（ロックを待つ間に条件に合わなくなった場合を含む）。</para>
+    /// </returns>
+    /// <exception cref="ArgumentNullException">
+    ///     <para xml:lang="en">Thrown when <paramref name="predicate"/> is null.</para>
+    ///     <para xml:lang="ja"><paramref name="predicate"/>がnullの場合にスローされる。</para>
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    ///     <para xml:lang="en">Thrown when no transaction has been started on <see cref="DbContext"/> (make the command implement <c>ITransactionalCommand</c>), when more than one aggregate satisfies the condition, or when <see cref="DbContext"/> already tracks the aggregate, including when it has been locked with this method.</para>
+    ///     <para xml:lang="ja"><see cref="DbContext"/>でトランザクションが開始されていない場合（Commandに<c>ITransactionalCommand</c>を実装すること）、条件に合う集約が複数ある場合、または<see cref="DbContext"/>がすでに集約を追跡している場合（このメソッドでロック済みの場合を含む）にスローされる。</para>
+    /// </exception>
+    /// <exception cref="NotSupportedException">
+    ///     <para xml:lang="en">Thrown when the default implementation of <see cref="AddRowLock"/> cannot add a row lock, such as when the database is not supported, or in SQL Server when the aggregate root is the base type of a TPC inheritance hierarchy mapped to multiple tables.</para>
+    ///     <para xml:lang="ja">対応していないデータベースの場合や、SQL Serverで集約ルートが複数のテーブルに対応付けたTPC継承の基底型である場合など、<see cref="AddRowLock"/>の既定の実装で行ロックを付けられないときにスローされる。</para>
+    /// </exception>
+    protected async Task<TAggregate?> FindForUpdateAsync(Expression<Func<TAggregate, bool>> predicate, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(predicate);
+        ThrowIfOutsideTransaction(ExceptionMessages.InvalidOperationException_LockOutsideTransaction);
+
+        // 条件で直接ロックすると、条件がJOINになったときに参照先の行までロックするため、先にIDを確定する
+        var target = await AggregateQuery.Where(predicate).Select(x => new { x.Id }).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+        if (target is null)
+        {
+            return null;
+        }
+
+        var id = target.Id;
+        // 追跡中のエンティティはクエリの結果で上書きされず、ロックしても古い値のまま返るため、取得済みの集約は受け付けない
+        if (DbContext.ChangeTracker.Entries<TAggregate>().Any(x => x.Entity.Id.Equals(id)))
+        {
+            throw new InvalidOperationException(string.Format(
+                CultureInfo.CurrentCulture,
+                ExceptionMessages.InvalidOperationException_LockTrackedAggregate,
+                typeof(TAggregate).Name,
+                id));
+        }
+
+        // ロックを待つ間に削除された行はロックできない。その後に同じIDで作り直された行を、ロックしないまま返すのを防ぐ
+        if (!await TryLockRowAsync(id, cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        // ロックを待つ間に、条件に合わなくなっている場合がある
+        return await AggregateQuery.Where(x => x.Id.Equals(id)).SingleOrDefaultAsync(predicate, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    ///     <para xml:lang="en">Adds a row lock to a <c>SELECT</c> statement. <see cref="FindForUpdateAsync"/> uses it to lock the row of the aggregate root.</para>
+    ///     <para xml:lang="ja"><c>SELECT</c>文に行ロックを付ける。<see cref="FindForUpdateAsync"/>が、集約ルートの行をロックするために使う。</para>
+    /// </summary>
+    /// <remarks>
+    ///     <para xml:lang="en">Override it to support other databases or to change the lock (e.g. <c>FOR NO KEY UPDATE</c> in PostgreSQL). The lock must be held until the transaction ends. The default implementation adds <c>FOR UPDATE</c> for PostgreSQL. For SQL Server, it adds <c>WITH (UPDLOCK, ROWLOCK)</c> and selects all columns, so that the row itself is locked instead of only an index key. For SQLite, it returns the statement unchanged, because SQLite has no row locks and allows only one write transaction at a time. Do not use a deferred transaction in SQLite, because it does not become a write transaction until the first write.</para>
+    ///     <para xml:lang="ja">他のデータベースに対応する場合や、ロックの種類を変える場合（PostgreSQLの<c>FOR NO KEY UPDATE</c>など）にオーバーライドする。ロックは、トランザクションが終わるまで保持されるものにすること。既定の実装は、PostgreSQLでは<c>FOR UPDATE</c>を付ける。SQL Serverでは<c>WITH (UPDLOCK, ROWLOCK)</c>を付け、インデックスのキーだけでなく行の本体をロックするために、すべての列を取得する。SQLiteには行ロックがなく、書き込みトランザクションは同時に1つしか実行できないため、SQLをそのまま返す。SQLiteの遅延トランザクションは、最初の書き込みまで書き込みトランザクションにならないため使わないこと。</para>
+    /// </remarks>
+    /// <param name="selectSql">
+    ///     <para xml:lang="en">The <c>SELECT</c> statement generated by EF Core that selects the ID of one aggregate root by its ID.</para>
+    ///     <para xml:lang="ja">EF Coreが生成した、集約ルート1件のIDを、IDで検索する<c>SELECT</c>文。</para>
+    /// </param>
+    /// <returns>
+    ///     <para xml:lang="en">The statement with a row lock. It must return the locked row; if it returns no rows, <see cref="FindForUpdateAsync"/> returns null.</para>
+    ///     <para xml:lang="ja">行ロックを付けたSQL。ロックした行を返すものにすること。1行も返さない場合、<see cref="FindForUpdateAsync"/>はnullを返す。</para>
+    /// </returns>
+    /// <exception cref="NotSupportedException">
+    ///     <para xml:lang="en">Thrown when the default implementation cannot add a row lock to the statement for the database provider in use.</para>
+    ///     <para xml:lang="ja">使用中のデータベースプロバイダーのSQLに、既定の実装では行ロックを付けられない場合にスローされる。</para>
+    /// </exception>
+    protected virtual string AddRowLock(string selectSql) => RowLockSql.Add(DbContext.Database.ProviderName, selectSql);
+
+    /// <summary>
     ///     <para xml:lang="en">Executes an operation that runs against the database immediately, such as <c>ExecuteUpdateAsync</c>, <c>ExecuteDeleteAsync</c>, or <c>Database.ExecuteSqlAsync</c>. Pending tracked changes are saved before the operation, without committing the transaction.</para>
     ///     <para xml:lang="ja"><c>ExecuteUpdateAsync</c>・<c>ExecuteDeleteAsync</c>・<c>Database.ExecuteSqlAsync</c>など、データベースに即時に実行される操作を実行する。操作の前に、追跡中の未保存の変更を保存する（トランザクションはCommitしない）。</para>
     /// </summary>
@@ -120,7 +217,7 @@ public abstract class RepositoryBase<TContext, TAggregate, TId>(TContext dbConte
     protected async Task<T> ExecuteImmediateAsync<T>(Func<CancellationToken, Task<T>> operation, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(operation);
-        ThrowIfOutsideTransaction();
+        ThrowIfOutsideTransaction(ExceptionMessages.InvalidOperationException_ImmediateOperationOutsideTransaction);
 
         await EfUnitOfWork<TContext>.SaveChangesConvertingConflictAsync(DbContext, cancellationToken).ConfigureAwait(false);
         return await operation(cancellationToken).ConfigureAwait(false);
@@ -167,7 +264,7 @@ public abstract class RepositoryBase<TContext, TAggregate, TId>(TContext dbConte
     protected async Task AddRangeImmediateAsync(IEnumerable<TAggregate> aggregates, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(aggregates);
-        ThrowIfOutsideTransaction();
+        ThrowIfOutsideTransaction(ExceptionMessages.InvalidOperationException_ImmediateOperationOutsideTransaction);
 
         var targets = aggregates.ToList();
         foreach (var aggregate in targets)
@@ -207,6 +304,32 @@ public abstract class RepositoryBase<TContext, TAggregate, TId>(TContext dbConte
         }
     }
 
+    private async Task<bool> TryLockRowAsync(TId id, CancellationToken cancellationToken)
+    {
+        // クエリフィルターが他のテーブルを参照すると、JOINした行までロックするため外す。フィルターは、IDの確定と最後の取得で適用される
+        var command = Set.IgnoreQueryFilters().Where(x => x.Id.Equals(id)).Select(x => new { x.Id }).CreateDbCommand();
+        await using (command.ConfigureAwait(false))
+        {
+            var parameters = command.Parameters.Cast<object>().ToList();
+            // 1つのパラメーターは複数のコマンドに属せないため、実行するコマンドへ移す
+            command.Parameters.Clear();
+            // IRawSqlCommandBuilder はSQLを書式文字列として扱うため、波括弧をエスケープする
+            var sql = AddRowLock(command.CommandText).Replace("{", "{{", StringComparison.Ordinal).Replace("}", "}}", StringComparison.Ordinal);
+            // ExecuteSqlRawAsync はSELECTの結果の有無を返さない。DbCommandを直接実行すると、EF Coreのログに残らずInterceptorも呼ばれない
+            var rawSql = DbContext.GetService<IRawSqlCommandBuilder>().Build(sql, parameters, DbContext.Model);
+            var firstColumn = await rawSql.RelationalCommand.ExecuteScalarAsync(
+                new RelationalCommandParameterObject(
+                    DbContext.GetService<IRelationalConnection>(),
+                    rawSql.ParameterValues,
+                    readerColumns: null,
+                    DbContext,
+                    DbContext.GetService<IRelationalCommandDiagnosticsLogger>(),
+                    CommandSource.ExecuteSqlRaw),
+                cancellationToken).ConfigureAwait(false);
+            return firstColumn is not null;
+        }
+    }
+
     // ChangeTracker.Clear() は他の集約の追跡まで消すため、1件ずつ外す
     private void StopTracking(List<EntityEntry> entries)
     {
@@ -227,12 +350,12 @@ public abstract class RepositoryBase<TContext, TAggregate, TId>(TContext dbConte
         }
     }
 
-    private void ThrowIfOutsideTransaction()
+    private void ThrowIfOutsideTransaction(string message)
     {
         // TransactionalTestBase はトランザクションを DbContext で直接開始するため、EfUnitOfWork ではなく DbContext で判定する
         if (DbContext.Database.CurrentTransaction is null)
         {
-            throw new InvalidOperationException(ExceptionMessages.InvalidOperationException_ImmediateOperationOutsideTransaction);
+            throw new InvalidOperationException(message);
         }
     }
 }

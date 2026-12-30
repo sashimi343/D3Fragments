@@ -66,6 +66,7 @@ Commit 後のハンドラではエンティティを直接変更しないでく�
 変更しても保存されず、破棄されたことがエラーログに出力されます。
 DB を更新したい場合は、ハンドラから別の Command を実行します。
 Commit が済んでいるため、`IRequestExecutor<TRequest, TResponse>` で同じスコープのまま実行できます。
+ただし、元の Command で取得した集約を `FindForUpdateAsync` でロックする Command は、別のスコープで実行してください（[ロックを使うときの注意](../05-efcore/02-repositories.md#ロックを使うときの注意)）。
 
 既定のディスパッチャーは `cancellationToken` に `CancellationToken.None` を渡します。
 確定した変更の後続処理を、呼び出し元のキャンセルで中断させないためです。
