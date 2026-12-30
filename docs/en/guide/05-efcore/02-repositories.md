@@ -100,14 +100,19 @@ Use optimistic concurrency control first, and use `FindForUpdateAsync` where it 
 | Database | How the row is locked |
 |---|---|
 | PostgreSQL | `FOR UPDATE` |
-| SQL Server | `WITH (UPDLOCK, ROWLOCK)` |
+| SQL Server | `WITH (UPDLOCK, ROWLOCK)`. All columns are selected so that the row itself is locked |
 | SQLite | No lock clause is added. SQLite has no row locks and allows only one write transaction at a time |
 
-If the aggregate root is the base type of a TPC inheritance hierarchy that is mapped to multiple tables, an exception is thrown because a row lock cannot be added.
+In PostgreSQL and SQL Server, if the aggregate root is the base type of a TPC inheritance hierarchy that is mapped to multiple tables, an exception is thrown because a row lock cannot be added.
+
+In SQLite, do not use a deferred transaction started with `BeginTransaction(deferred: true)`.
+It does not make other transactions wait until the first write, so operations are not run one at a time even with `FindForUpdateAsync`.
+The transactions that EF Core starts by default are not deferred.
 
 For other databases, `NotSupportedException` is thrown.
 To use one of them, override `AddRowLock` in a common base class of your repositories.
-The argument is a `SELECT` statement that gets the ID and `Version` of the aggregate root.
+The argument is a `SELECT` statement that gets the ID of the aggregate root.
+Return SQL that returns the locked row. If it returns no rows, `FindForUpdateAsync` returns `null`.
 
 ```csharp
 protected override string AddRowLock(string selectSql) => selectSql + " FOR UPDATE";

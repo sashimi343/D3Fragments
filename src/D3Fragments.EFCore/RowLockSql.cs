@@ -10,8 +10,8 @@ internal static partial class RowLockSql
     {
         "Npgsql.EntityFrameworkCore.PostgreSQL" => selectSql + Environment.NewLine + "FOR UPDATE",
         // 一致しない場合にそのまま返すと、ロックしないまま処理が続いてしまうため、例外にする
-        "Microsoft.EntityFrameworkCore.SqlServer" when SqlServerFromClause().IsMatch(selectSql) =>
-            SqlServerFromClause().Replace(selectSql, "$0 WITH (UPDLOCK, ROWLOCK)", 1),
+        "Microsoft.EntityFrameworkCore.SqlServer" when SqlServerSelectFrom().IsMatch(selectSql) =>
+            SqlServerSelectFrom().Replace(selectSql, "SELECT ${alias}.*${from} WITH (UPDLOCK, ROWLOCK)"),
         // 行ロックがなく、書き込みトランザクションはデータベース全体で直列になる
         "Microsoft.EntityFrameworkCore.Sqlite" => selectSql,
         _ => throw new NotSupportedException(string.Format(
@@ -21,7 +21,8 @@ internal static partial class RowLockSql
             selectSql)),
     };
 
-    // SQL Serverのヒントは、FROM句のテーブルの別名の直後に付ける
-    [GeneratedRegex(@"^FROM \[.+\] AS \[[^\]]+\]", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
-    private static partial Regex SqlServerFromClause();
+    // SQL Serverのヒントは、FROM句のテーブルの別名の直後に付ける。
+    // 読む列がインデックスだけで足りると、インデックスのキーしかロックせず、他の列の更新を防げないため、行の本体を読むようにすべての列を取得する
+    [GeneratedRegex(@"\ASELECT .+?(?<from>\r?\nFROM \[.+\] AS (?<alias>\[[^\]]+\]))", RegexOptions.CultureInvariant)]
+    private static partial Regex SqlServerSelectFrom();
 }

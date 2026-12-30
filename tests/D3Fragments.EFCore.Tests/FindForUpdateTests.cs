@@ -191,6 +191,18 @@ public sealed class FindForUpdateTests : IDisposable
         Assert.Null(await CreateRepositoryChangedWhileWaiting(dbContext, changeSql).LockAsync(x => x.Status == "packed"));
     }
 
+    // ロックを待つ間に行が削除され、同じIDの行が作り直されると、ロックは0件でも最後の取得では見つかる
+    [Fact]
+    public async Task ロックした行がなければ_条件に合う集約があってもnullを返す()
+    {
+        await using var dbContext = CreateContext();
+        await using var transaction = await dbContext.Database.BeginTransactionAsync(TestContext.Current.CancellationToken);
+        var repository = new ShipmentRepository(dbContext, sql => sql + " AND 0");
+
+        Assert.Null(await repository.LockAsync(x => x.Id == _shipment.Id));
+        Assert.Empty(dbContext.ChangeTracker.Entries());
+    }
+
     [Fact]
     public async Task AddRowLockはIDで検索するSELECT文を受け取り_返したSQLが波括弧も含めてそのまま実行される()
     {
@@ -201,7 +213,7 @@ public sealed class FindForUpdateTests : IDisposable
         {
             selectSql = sql;
             // SELECTの代わりに更新を実行し、SQLとパラメーターがそのまま使われることを確かめる
-            return "UPDATE Shipments SET Status = '{0}' " + sql[sql.IndexOf("WHERE", StringComparison.Ordinal)..].Replace("\"s\".", "", StringComparison.Ordinal);
+            return "UPDATE Shipments SET Status = '{0}' " + sql[sql.IndexOf("WHERE", StringComparison.Ordinal)..].Replace("\"s\".", "", StringComparison.Ordinal) + " RETURNING Id";
         });
 
         var found = await repository.LockAsync(x => x.Id == _shipment.Id);
@@ -317,11 +329,11 @@ public class RowLockSqlTests
     [InlineData("[Shipments]")]
     [InlineData("[dbo].[Shipments]")]
     [InlineData("[My] AS [Shipments]")]
-    public void SQL_Serverでは集約ルートのテーブルだけにヒントを付ける(string table)
+    public void SQL_Serverでは集約ルートのすべての列を取得し_そのテーブルだけにヒントを付ける(string table)
     {
         var sql = RowLockSql.Add("Microsoft.EntityFrameworkCore.SqlServer", $"SELECT [s].[Id]\r\nFROM {table} AS [s]\r\nWHERE EXISTS (\r\n    SELECT 1\r\nFROM [Parcel] AS [p])");
 
-        Assert.Equal($"SELECT [s].[Id]\r\nFROM {table} AS [s] WITH (UPDLOCK, ROWLOCK)\r\nWHERE EXISTS (\r\n    SELECT 1\r\nFROM [Parcel] AS [p])", sql);
+        Assert.Equal($"SELECT [s].*\r\nFROM {table} AS [s] WITH (UPDLOCK, ROWLOCK)\r\nWHERE EXISTS (\r\n    SELECT 1\r\nFROM [Parcel] AS [p])", sql);
     }
 
     [Fact]

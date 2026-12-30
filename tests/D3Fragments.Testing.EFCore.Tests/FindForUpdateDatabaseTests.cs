@@ -48,6 +48,8 @@ public sealed class TicketDbContext(DbContextOptions<TicketDbContext> options) :
         // SQL Serverで主キーを非クラスター化インデックスにしても、行の本体までロックすることを確かめるために使う
         modelBuilder.Entity<Ticket>().HasKey(x => x.Id).IsClustered(false);
         modelBuilder.Entity<Ticket>().HasIndex(x => x.Code).IsUnique().IsClustered();
+        // SQL Serverで、IDとVersionだけを読むSELECTが行の本体を読まずに済むインデックスがあっても、行の本体までロックすることを確かめるために使う
+        SqlServerIndexBuilderExtensions.IncludeProperties(modelBuilder.Entity<Ticket>().HasIndex(x => x.Id), x => x.Version);
         // 取得のSQLはTicketVenueとJOINされるが、ロックするのはTicketの行だけであることを確かめるために使う
         modelBuilder.Entity<Ticket>().HasOne(x => x.Venue).WithMany().IsRequired();
         modelBuilder.Entity<Ticket>().HasQueryFilter(x => x.Venue.IsOpen);

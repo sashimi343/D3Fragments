@@ -100,14 +100,19 @@ reservations.Add(new Reservation(member.Id, command.BookId));
 | データベース | ロックの方法 |
 |---|---|
 | PostgreSQL | `FOR UPDATE` |
-| SQL Server | `WITH (UPDLOCK, ROWLOCK)` |
+| SQL Server | `WITH (UPDLOCK, ROWLOCK)`。行の本体をロックするため、すべての列を取得する |
 | SQLite | ロック句を付けない。SQLite には行ロックがなく、書き込みトランザクションは同時に1つしか実行できない |
 
-複数のテーブルに対応付けた TPC 継承の基底型を集約ルートにした場合は、行ロックを付けられないため例外になります。
+PostgreSQL と SQL Server では、複数のテーブルに対応付けた TPC 継承の基底型を集約ルートにすると、行ロックを付けられないため例外になります。
+
+SQLite では、`BeginTransaction(deferred: true)` で開始した遅延トランザクションを使わないでください。
+最初の書き込みまで他のトランザクションを待たせないため、`FindForUpdateAsync` を使っても処理が順番に実行されません。
+EF Core が既定で開始するトランザクションは、遅延トランザクションではありません。
 
 それ以外のデータベースでは `NotSupportedException` をスローします。
 使用する場合は、リポジトリの共通の基底クラスで `AddRowLock` をオーバーライドしてください。
-引数は集約ルートの ID と `Version` を取得する `SELECT` 文です。
+引数は集約ルートの ID を取得する `SELECT` 文です。
+ロックした行を返す SQL にしてください。1行も返さない場合、`FindForUpdateAsync` は `null` を返します。
 
 ```csharp
 protected override string AddRowLock(string selectSql) => selectSql + " FOR UPDATE";
