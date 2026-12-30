@@ -201,6 +201,36 @@ Even when only a child entity is changed, the aggregate root's `Version` increas
 As a result, conflicts are detected even when different parts of an aggregate are changed at the same time.
 When a child entity is moved to another aggregate, the `Version` of both the source and the destination aggregate roots increases.
 
+### Detecting updates made while an edit page is open
+
+The concurrency token detects only updates made between the time the Handler loads the aggregate and the time it is saved.
+If another user updates the same aggregate while a user has an edit page open, no conflict occurs, because the latest aggregate is loaded again when saving.
+Saving in this state overwrites the other user's changes with the old input.
+
+To prevent this, send the `Version` of the aggregate shown on the page back in the save request, and call `EnsureVersion` in the Handler.
+If the `Version` does not match, a `ConflictOccurredException` is thrown.
+
+```csharp
+public sealed record ChangeBookTitleCommand(UuidV7 BookId, long Version, string Title) : ICommand;
+
+public sealed class ChangeBookTitleHandler(IBookRepository books) : IRequestHandler<ChangeBookTitleCommand>
+{
+    public async Task HandleAsync(ChangeBookTitleCommand request, CancellationToken cancellationToken)
+    {
+        Book book = await books.FindOrThrowAsync(request.BookId, cancellationToken);
+        book.EnsureVersion(request.Version);
+        book.ChangeTitle(request.Title);
+    }
+}
+```
+
+Call `EnsureVersion` before changing the aggregate.
+For how to keep the `Version` on a page, see [Razor Pages](../06-aspnetcore/02-razor-pages.md#keeping-the-version-on-an-edit-page).
+
+- The aggregate root's `Version` increases even when only part of the aggregate is updated. A conflict therefore also occurs when a child entity or a field that is not on the edit page is updated. You do not need to use `EnsureVersion` in every Command. Use it where overwriting with old input would be a problem, such as a Command that overwrites several fields at once.
+- A conflict detected by `EnsureVersion` is not retried by `IRetryOnConflict`, because reloading the aggregate does not resolve it.
+- An `ExecuteUpdate` on an aggregate's table does not update `Version` unless you set it with `SetProperty`. In that case, the change cannot be detected (see [Executing immediate operations](02-repositories.md#executing-immediate-operations)).
+
 ## UseD3Fragments
 
 When you configure a `DbContext` without `AddD3FragmentsEFCore` (for example, in tests), pass the assemblies that define type-safe enums to `UseD3Fragments`.

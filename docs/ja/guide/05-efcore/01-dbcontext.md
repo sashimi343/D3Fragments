@@ -201,6 +201,36 @@ Unit of Work はこれを `ConcurrencyConflictOccurredException`（`ConflictOccu
 そのため、集約の一部が同時に変更された場合も競合として検出できます。
 子エンティティを別の集約へ移した場合は、移動元と移動先の両方の集約ルートの `Version` が増えます。
 
+### 編集画面を開いている間の更新を検出する
+
+同時実行トークンで検出できるのは、Handler が集約を読み込んでから保存するまでの間の更新だけです。
+利用者が編集画面を開いている間に他の利用者が同じ集約を更新しても、保存時には最新の集約を読み込み直すため、競合になりません。
+そのまま保存すると、他の利用者の変更を古い入力内容で上書きします。
+
+この上書きを防ぐには、画面に表示した集約の `Version` を保存のリクエストで送り返し、Handler で `EnsureVersion` を呼び出します。
+`Version` が一致しない場合は `ConflictOccurredException` がスローされます。
+
+```csharp
+public sealed record ChangeBookTitleCommand(UuidV7 BookId, long Version, string Title) : ICommand;
+
+public sealed class ChangeBookTitleHandler(IBookRepository books) : IRequestHandler<ChangeBookTitleCommand>
+{
+    public async Task HandleAsync(ChangeBookTitleCommand request, CancellationToken cancellationToken)
+    {
+        Book book = await books.FindOrThrowAsync(request.BookId, cancellationToken);
+        book.EnsureVersion(request.Version);
+        book.ChangeTitle(request.Title);
+    }
+}
+```
+
+`EnsureVersion` は、集約を変更する前に呼び出してください。
+画面で `Version` を保持する方法は [Razor Pages](../06-aspnetcore/02-razor-pages.md#編集画面で-version-を保持する) を参照してください。
+
+- 集約ルートの `Version` は、集約の一部が更新されただけでも増えます。そのため、編集画面にない項目や子エンティティが更新された場合も競合になります。すべての Command で使う必要はありません。複数の項目をまとめて上書きする Command のように、古い入力内容で上書きすると困る場合に使ってください。
+- `EnsureVersion` による競合は、読み直しても解消しないため、`IRetryOnConflict` のやり直しの対象になりません。
+- 集約のテーブルに対する `ExecuteUpdate` は、`SetProperty` で `Version` を設定しない限り `Version` を更新しません。その場合の変更は検出できません（[即時の操作を実行する](02-repositories.md#即時の操作を実行する)）。
+
 ## UseD3Fragments
 
 `AddD3FragmentsEFCore` を使わずに `DbContext` を設定する場合（テストなど）は、`UseD3Fragments` に、型安全な列挙型を定義したアセンブリを渡します。

@@ -97,6 +97,21 @@ internal sealed record TransactionalSaveOnFailureRetryCommand : ICommand<int>, I
 
 internal readonly record struct ValueTransactionalSaveOnFailureCommand : ICommand<int>, ITransactionalCommand, ISaveChangesOnFailure;
 
+internal sealed class VersionedAggregate : AggregateRoot;
+
+// クライアントのバージョン番号（1）と一致しない集約を更新しようとするHandler
+internal sealed class EnsureVersionHandler : IRequestHandler<RetryCommand, int>
+{
+    public int CallCount { get; private set; }
+
+    public Task<int> HandleAsync(RetryCommand request, CancellationToken cancellationToken)
+    {
+        CallCount++;
+        new VersionedAggregate().EnsureVersion(1);
+        return Task.FromResult(CallCount);
+    }
+}
+
 public class CommandExecutionPolicyTests
 {
     private static ConcurrencyConflictOccurredException Conflict() => new("conflict", new InvalidOperationException());
@@ -115,6 +130,19 @@ public class CommandExecutionPolicyTests
             new RetryOnConflictBehavior<TRequest, int>(unitOfWork, Options.Create(options ?? new()), logger),
         ];
         return (new RequestExecutor<TRequest, int>(handler, behaviors), unitOfWork, logger);
+    }
+
+    [Fact]
+    public async Task 競合時にやり直すCommand_EnsureVersionの不一致ではやり直さず保存もしない()
+    {
+        var handler = new EnsureVersionHandler();
+        var (executor, unitOfWork, logger) = CreateExecutor(handler);
+
+        await Assert.ThrowsAsync<ConflictOccurredException>(() => executor.ExecuteAsync(new RetryCommand(), CancellationToken.None));
+
+        Assert.Equal(1, handler.CallCount);
+        Assert.Equal(["Discard"], unitOfWork.Calls);
+        Assert.Empty(logger.Entries);
     }
 
     [Fact]

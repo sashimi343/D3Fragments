@@ -79,6 +79,8 @@ Keep times that have business meaning (such as the loan date) in separate proper
 If only a child entity is changed, it is also treated as an update of the aggregate root.
 As a result, conflicts can be detected even when different parts of an aggregate are changed at the same time (see [EF Core integration](../05-efcore/01-dbcontext.md)).
 
+Use `EnsureVersion` to detect updates that other users make while an edit page is open (see [Detecting updates made while an edit page is open](../05-efcore/01-dbcontext.md#detecting-updates-made-while-an-edit-page-is-open)).
+
 ## Aggregates and repositories
 
 An aggregate is a group of entities that is handled together as a unit of consistency.

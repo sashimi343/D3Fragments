@@ -97,6 +97,15 @@ namespace D3Fragments.Resources {
         }
         
         /// <summary>
+        ///   The data has been updated by another process. Reload the data and try again. に類似しているローカライズされた文字列を検索します。
+        /// </summary>
+        internal static string ConflictOccurredException_VersionMismatch {
+            get {
+                return ResourceManager.GetString("ConflictOccurredException_VersionMismatch", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   The specified entity is not found. に類似しているローカライズされた文字列を検索します。
         /// </summary>
         internal static string EntityNotFoundException_DefaultMessage {

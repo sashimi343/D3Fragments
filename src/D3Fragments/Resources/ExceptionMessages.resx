@@ -132,6 +132,9 @@
   <data name="InvalidOperationException_ResultValueAccessedOnFailure" xml:space="preserve">
     <value>Cannot access the value of a failed Result. Error: {0}</value>
   </data>
+  <data name="ConflictOccurredException_VersionMismatch" xml:space="preserve">
+    <value>The data has been updated by another process. Reload the data and try again.</value>
+  </data>
   <data name="EntityNotFoundException_DefaultMessage" xml:space="preserve">
     <value>The specified entity is not found.</value>
   </data>

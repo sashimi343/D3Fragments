@@ -132,6 +132,9 @@
   <data name="InvalidOperationException_ResultValueAccessedOnFailure" xml:space="preserve">
     <value>失敗したResultから値を取得することはできません。エラー: {0}</value>
   </data>
+  <data name="ConflictOccurredException_VersionMismatch" xml:space="preserve">
+    <value>データは他の処理によって更新されています。データを再読み込みしてから再度実行してください。</value>
+  </data>
   <data name="EntityNotFoundException_DefaultMessage" xml:space="preserve">
     <value>指定されたエンティティが見つかりません。</value>
   </data>
