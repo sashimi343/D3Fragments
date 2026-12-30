@@ -60,6 +60,70 @@ throw new DomainException(Error.Conflict("This email address is already register
 
 For validators, specify it with the `target` constructor parameter (see [Input validation](../03-domain/05-validation.md)).
 
+## Keeping the Version on an edit page
+
+To detect updates made by other users while an edit page is open, keep the `Version` of the displayed aggregate in a hidden field and pass it to the Command when saving.
+For how to check it in the Handler, see [Detecting updates made while an edit page is open](../05-efcore/01-dbcontext.md#detecting-updates-made-while-an-edit-page-is-open).
+
+```cshtml
+<form method="post">
+    <div asp-validation-summary="All"></div>
+    <input type="hidden" asp-for="Version" />
+    <input asp-for="Title" />
+    <button>Save</button>
+</form>
+```
+
+```csharp
+public sealed record BookEditDto(string Title, long Version);
+
+public sealed record GetBookForEditQuery(UuidV7 BookId) : IQuery<BookEditDto>;
+
+public sealed class EditModel(
+    IRequestExecutor<GetBookForEditQuery, BookEditDto> getBook,
+    IRequestExecutor<ChangeBookTitleCommand, Unit> changeTitle) : PageModel
+{
+    [BindProperty(SupportsGet = true)]
+    public UuidV7 Id { get; set; }
+
+    [BindProperty]
+    public long Version { get; set; }
+
+    [BindProperty]
+    public string Title { get; set; } = "";
+
+    public async Task OnGetAsync()
+    {
+        BookEditDto book = await getBook.ExecuteAsync(new GetBookForEditQuery(Id), HttpContext.RequestAborted);
+        Version = book.Version;
+        Title = book.Title;
+    }
+
+    public async Task<IActionResult> OnPostAsync()
+    {
+        if (!ModelState.IsValid)
+        {
+            return Page();
+        }
+
+        Result result = await changeTitle.TryExecuteAsync(
+            new ChangeBookTitleCommand(Id, Version, Title), HttpContext.RequestAborted);
+        if (result.IsFailure)
+        {
+            ModelState.AddDomainErrors(result.Errors);
+            return Page();
+        }
+
+        return RedirectToPage("Index");
+    }
+}
+```
+
+> [!WARNING]
+> When you redisplay the page with the user's input after a conflict, do not replace `Version` with the latest value.
+> If you do, the next save does not detect the conflict and overwrites the other user's changes.
+> To edit from the latest content, the user needs to open the page again.
+
 ## Related APIs
 
 - @D3Fragments.AspNetCore.ModelStateDictionaryExtensions

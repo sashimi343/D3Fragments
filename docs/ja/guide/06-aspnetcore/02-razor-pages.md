@@ -60,6 +60,70 @@ throw new DomainException(Error.Conflict("このメールアドレスはすで�
 
 バリデータの場合は、コンストラクタの `target` で指定します（[入力値の検証](../03-domain/05-validation.md) を参照）。
 
+## 編集画面で Version を保持する
+
+編集画面を開いている間に他の利用者が行った更新を検出するには、表示した集約の `Version` を hidden 項目で保持し、保存時に Command へ渡します。
+Handler での確認方法は [編集画面を開いている間の更新を検出する](../05-efcore/01-dbcontext.md#編集画面を開いている間の更新を検出する) を参照してください。
+
+```cshtml
+<form method="post">
+    <div asp-validation-summary="All"></div>
+    <input type="hidden" asp-for="Version" />
+    <input asp-for="Title" />
+    <button>保存</button>
+</form>
+```
+
+```csharp
+public sealed record BookEditDto(string Title, long Version);
+
+public sealed record GetBookForEditQuery(UuidV7 BookId) : IQuery<BookEditDto>;
+
+public sealed class EditModel(
+    IRequestExecutor<GetBookForEditQuery, BookEditDto> getBook,
+    IRequestExecutor<ChangeBookTitleCommand, Unit> changeTitle) : PageModel
+{
+    [BindProperty(SupportsGet = true)]
+    public UuidV7 Id { get; set; }
+
+    [BindProperty]
+    public long Version { get; set; }
+
+    [BindProperty]
+    public string Title { get; set; } = "";
+
+    public async Task OnGetAsync()
+    {
+        BookEditDto book = await getBook.ExecuteAsync(new GetBookForEditQuery(Id), HttpContext.RequestAborted);
+        Version = book.Version;
+        Title = book.Title;
+    }
+
+    public async Task<IActionResult> OnPostAsync()
+    {
+        if (!ModelState.IsValid)
+        {
+            return Page();
+        }
+
+        Result result = await changeTitle.TryExecuteAsync(
+            new ChangeBookTitleCommand(Id, Version, Title), HttpContext.RequestAborted);
+        if (result.IsFailure)
+        {
+            ModelState.AddDomainErrors(result.Errors);
+            return Page();
+        }
+
+        return RedirectToPage("Index");
+    }
+}
+```
+
+> [!WARNING]
+> 競合した後に入力内容を残して画面を再表示する場合は、`Version` を最新の値に置き換えないでください。
+> 置き換えると、次の保存で競合が検出されず、他の利用者の変更を上書きします。
+> 最新の内容から編集し直すには、利用者が画面を開き直す必要があります。
+
 ## 関連する API
 
 - @D3Fragments.AspNetCore.ModelStateDictionaryExtensions

@@ -19,6 +19,31 @@ public abstract class AggregateRoot<TId> : Entity<TId>, IHasDomainEvents
     }
 
     /// <summary>
+    ///     <para xml:lang="en">Ensures that the <see cref="Entity{TId}.Version"/> of this aggregate matches the version the client received when it read the aggregate, and throws <see cref="ConflictOccurredException"/> if the aggregate has been updated since then.</para>
+    ///     <para xml:lang="ja">この集約の<see cref="Entity{TId}.Version"/>が、クライアントが集約を読み込んだときに受け取ったバージョン番号と一致することを確認する。それ以降に集約が更新されている場合は<see cref="ConflictOccurredException"/>をスローする。</para>
+    /// </summary>
+    /// <remarks>
+    ///     <para xml:lang="en">Call this method after loading the aggregate and before changing it. Updates made between loading and saving are detected by the Unit of Work when it saves the changes.</para>
+    ///     <para xml:lang="ja">集約を読み込んだ後、変更する前に呼び出す。読み込みから保存までの間の更新は、Unit of Workが変更を保存するときに検出する。</para>
+    /// </remarks>
+    /// <param name="expectedVersion">
+    ///     <para xml:lang="en">The version number the client received when it read the aggregate.</para>
+    ///     <para xml:lang="ja">クライアントが集約を読み込んだときに受け取ったバージョン番号。</para>
+    /// </param>
+    /// <exception cref="ConflictOccurredException">
+    ///     <para xml:lang="en">Thrown when <paramref name="expectedVersion"/> does not match the current version.</para>
+    ///     <para xml:lang="ja"><paramref name="expectedVersion"/>が現在のバージョン番号と一致しない場合にスローされる。</para>
+    /// </exception>
+    public void EnsureVersion(long expectedVersion)
+    {
+        if (Version != expectedVersion)
+        {
+            // 派生クラスのConcurrencyConflictOccurredExceptionは使わない。読み直しても一致しないため、IRetryOnConflictのやり直しの対象にしない
+            throw new ConflictOccurredException(ExceptionMessages.ConflictOccurredException_VersionMismatch);
+        }
+    }
+
+    /// <summary>
     ///     <para xml:lang="en">Adds a domain event to this aggregate's pending queue.</para>
     ///     <para xml:lang="ja">ドメインイベントをこの集約の発行キューに追加する。</para>
     /// </summary>

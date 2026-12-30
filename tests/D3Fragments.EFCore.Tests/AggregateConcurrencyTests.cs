@@ -162,6 +162,27 @@ public sealed class AggregateConcurrencyTests : IDisposable
     }
 
     [Fact]
+    public async Task 表示した後に子エンティティだけが変更された_EnsureVersionが競合を検出する()
+    {
+        long displayedVersion;
+        await using (var display = CreateContext())
+        {
+            displayedVersion = (await LoadOrderAsync(display)).Version;
+        }
+
+        await using (var other = CreateContext())
+        {
+            (await LoadOrderAsync(other)).Lines[0].ChangeQuantity(5);
+            await other.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        await using var dbContext = CreateContext();
+        var order = await LoadOrderAsync(dbContext);
+
+        Assert.Throws<ConflictOccurredException>(() => order.EnsureVersion(displayedVersion));
+    }
+
+    [Fact]
     public async Task 集約ルートが追跡されていない場合_子エンティティのみ保存される()
     {
         await using var dbContext = CreateContext();
