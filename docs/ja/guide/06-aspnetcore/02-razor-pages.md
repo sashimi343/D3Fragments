@@ -67,6 +67,7 @@ Handler での確認方法は [編集画面を開いている間の更新を検�
 
 ```cshtml
 <form method="post">
+    <div asp-validation-summary="All"></div>
     <input type="hidden" asp-for="Version" />
     <input asp-for="Title" />
     <button>保存</button>
@@ -74,8 +75,12 @@ Handler での確認方法は [編集画面を開いている間の更新を検�
 ```
 
 ```csharp
+public sealed record BookEditDto(string Title, long Version);
+
+public sealed record GetBookForEditQuery(UuidV7 BookId) : IQuery<BookEditDto>;
+
 public sealed class EditModel(
-    IRequestExecutor<GetBookQuery, Book> getBook,
+    IRequestExecutor<GetBookForEditQuery, BookEditDto> getBook,
     IRequestExecutor<ChangeBookTitleCommand, Unit> changeTitle) : PageModel
 {
     [BindProperty(SupportsGet = true)]
@@ -89,13 +94,18 @@ public sealed class EditModel(
 
     public async Task OnGetAsync()
     {
-        Book book = await getBook.ExecuteAsync(new GetBookQuery(Id), HttpContext.RequestAborted);
+        BookEditDto book = await getBook.ExecuteAsync(new GetBookForEditQuery(Id), HttpContext.RequestAborted);
         Version = book.Version;
-        Title = book.Title.Value;
+        Title = book.Title;
     }
 
     public async Task<IActionResult> OnPostAsync()
     {
+        if (!ModelState.IsValid)
+        {
+            return Page();
+        }
+
         Result result = await changeTitle.TryExecuteAsync(
             new ChangeBookTitleCommand(Id, Version, Title), HttpContext.RequestAborted);
         if (result.IsFailure)
