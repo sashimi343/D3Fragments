@@ -7,7 +7,7 @@ namespace D3Fragments.Identity.EFCore.Tests;
 public sealed class AppContextSwitchCollection;
 
 [Collection(typeof(AppContextSwitchCollection))]
-public class D3SignInManagerVerificationAppContextSwitchTests
+public class D3UserManagerVerificationAppContextSwitchTests
 {
     private const string Switch = "Microsoft.AspNetCore.Identity.CheckPasswordSignInAlwaysResetLockoutOnSuccess";
 
@@ -21,7 +21,7 @@ public class D3SignInManagerVerificationAppContextSwitchTests
         });
         var result = original
             ? await host.RunWithHttpContextAsync((_, signInManager, user) => signInManager.PasswordSignInAsync(user, SignInTestHost.Password, false, true))
-            : await host.RunAsync((_, signInManager, user) => signInManager.VerifyPasswordAsync(user, SignInTestHost.Password, true, false));
+            : await host.RunAsync((_, signInManager, user) => signInManager.UserManager.VerifyPasswordAsync(user, SignInTestHost.Password, true, false));
         return (result.ToString(), (await host.GetStateAsync()).AccessFailedCount);
     }
 

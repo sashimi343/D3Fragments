@@ -15,7 +15,7 @@ D3Fragments はこの2つの食い違いを解消する部品を提供します�
 | 部品 | パッケージ | 使う層 | 内容 |
 |---|---|---|---|
 | `AddD3FragmentsStores` | `Sashimi343.D3Fragments.Identity.EFCore` | インフラストラクチャ層 | 保存を Unit of Work に任せるユーザーストア・ロールストアを登録する |
-| `Verify*` 拡張メソッド | `Sashimi343.D3Fragments.Identity.EFCore` | インフラストラクチャ層 | `SignInManager<TUser>` のサインインのうち、データベース側の処理だけを行う |
+| `Verify*` 拡張メソッド | `Sashimi343.D3Fragments.Identity.EFCore` | インフラストラクチャ層 | `SignInManager<TUser>` のサインインのうち、データベース側の処理だけを `UserManager<TUser>` で行う |
 | `ToResult` 拡張メソッド | `Sashimi343.D3Fragments.Identity.EFCore` | インフラストラクチャ層 | `IdentityResult` を `Result` に変換する |
 | Cookie 側の拡張メソッド | `Sashimi343.D3Fragments.AspNetCore`（名前空間 `D3Fragments.AspNetCore.Identity`） | プレゼンテーション層 | `SignInManager<TUser>` のサインインのうち、Cookie 側の処理だけを行う |
 | [DFR0017](../../analyzers/DFR0017.md) | `Sashimi343.D3Fragments.Analyzers` | すべて | データベースへの書き込みと Cookie の操作を同時に行うメソッドの呼び出しを警告する |
@@ -23,8 +23,8 @@ D3Fragments はこの2つの食い違いを解消する部品を提供します�
 | ページ | 内容 |
 |---|---|
 | [構成](01-setup.md) | `DbContext`、ユーザーの型と業務上の利用者、サービスの登録、`IdentityResult` の変換 |
-| [ログインとログアウト](02-sign-in.md) | パスワード、二要素認証、回復コード、パスキー、外部ログイン、ログアウト |
-| [注意点](03-notes.md) | security stamp と Cookie の作り直し、保存を Unit of Work に任せることによる違い、Identity の仕様 |
+| [ログインとログアウト](02-sign-in.md) | パスワード、二要素認証、回復コード、パスキー、外部ログイン、パスワードを検証しないログイン、ログアウト |
+| [注意点](03-notes.md) | security stamp と Cookie の作り直し、アカウントのロック、`SignInManager<TUser>` のオーバーライド、保存を Unit of Work に任せることによる違い、Identity の仕様 |
 
 ## 層の分担
 

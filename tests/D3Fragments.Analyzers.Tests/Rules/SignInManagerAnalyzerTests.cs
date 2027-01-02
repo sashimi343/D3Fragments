@@ -46,8 +46,8 @@ public sealed class SignInManagerAnalyzerTests
             Expect(DiagnosticDescriptors.DFR0017, 4, "LoginController", "TwoFactorAuthenticatorSignInAsync", "VerifyTwoFactorCodeAsync and CompleteTwoFactorSignInAsync"),
             Expect(DiagnosticDescriptors.DFR0017, 5, "LoginController", "TwoFactorRecoveryCodeSignInAsync", "VerifyRecoveryCodeAsync and CompleteTwoFactorSignInAsync"),
             Expect(DiagnosticDescriptors.DFR0017, 6, "LoginController", "PasskeySignInAsync", "PerformPasskeyAssertionAsync, VerifyPasskeyAsync and CompleteSignInAsync"),
-            Expect(DiagnosticDescriptors.DFR0017, 7, "LoginController", "ExternalLoginSignInAsync", "VerifyExternalLoginAsync and CompleteSignInAsync / BeginTwoFactorSignInAsync"),
-            Expect(DiagnosticDescriptors.DFR0017, 8, "LoginController", "ExternalLoginSignInAsync", "VerifyExternalLoginAsync and CompleteSignInAsync / BeginTwoFactorSignInAsync"));
+            Expect(DiagnosticDescriptors.DFR0017, 7, "LoginController", "ExternalLoginSignInAsync", "VerifySignInAsync and CompleteSignInAsync / BeginTwoFactorSignInAsync"),
+            Expect(DiagnosticDescriptors.DFR0017, 8, "LoginController", "ExternalLoginSignInAsync", "VerifySignInAsync and CompleteSignInAsync / BeginTwoFactorSignInAsync"));
     }
 
     [Fact]

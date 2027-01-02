@@ -22,7 +22,7 @@ public sealed class SignInManagerAnalyzer : DiagnosticAnalyzer
         ["TwoFactorAuthenticatorSignInAsync"] = "VerifyTwoFactorCodeAsync and CompleteTwoFactorSignInAsync",
         ["TwoFactorRecoveryCodeSignInAsync"] = "VerifyRecoveryCodeAsync and CompleteTwoFactorSignInAsync",
         ["PasskeySignInAsync"] = "PerformPasskeyAssertionAsync, VerifyPasskeyAsync and CompleteSignInAsync",
-        ["ExternalLoginSignInAsync"] = "VerifyExternalLoginAsync and CompleteSignInAsync / BeginTwoFactorSignInAsync",
+        ["ExternalLoginSignInAsync"] = "VerifySignInAsync and CompleteSignInAsync / BeginTwoFactorSignInAsync",
     };
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>

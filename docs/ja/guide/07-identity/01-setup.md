@@ -146,6 +146,17 @@ builder.Services.AddAuthentication(IdentityConstants.ApplicationScheme)
 `AddIdentityCookies` は、アプリケーション・外部ログイン・二要素認証待ち・「このブラウザを記憶する」の4つの Cookie を登録します。
 `AddIdentity` は Cookie もまとめて登録するため、Cookie をプレゼンテーション層で登録できるよう `AddIdentityCore` を使います。
 
+> [!NOTE]
+> `AddSignInManager` が登録するサービスは、Web の認証サービス（`AddAuthentication`）に依存します。
+> インフラストラクチャ層の登録をバッチなどの非 Web ホストと共有すると、そのホストの開発環境では、起動時の DI の検証で例外になります。
+> 共有する場合は、インフラストラクチャ層の登録から `AddSignInManager` を外し、Web アプリケーションだけで登録してください。
+> `AddDefaultTokenProviders` を使う場合は、非 Web ホストで `services.AddDataProtection()` も呼び出してください。トークンの作成と検証に必要なサービスを登録します。
+> 一方のホストで作ったトークン（パスワードのリセット用など）をもう一方で検証する場合は、両方のホストで Data Protection のキーの保存先を共有し、`SetApplicationName` に同じ名前を指定してください。
+>
+> ```csharp
+> new IdentityBuilder(typeof(UserAccount), builder.Services).AddSignInManager();
+> ```
+
 ### AddD3FragmentsStores
 
 `AddD3FragmentsStores<TContext>` は、保存を Unit of Work に任せるユーザーストア（ロールを使う場合はロールストアも）を登録します。

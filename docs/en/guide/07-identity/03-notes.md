@@ -43,6 +43,46 @@ Which operations keep the session and which ones sign out other sessions is up t
 > Removing a passkey does not change the security stamp, so other sessions signed in with that passkey are not signed out.
 > To also sign out other sessions when removing a leaked passkey, call `UpdateSecurityStampAsync` in the same Command.
 
+## Locking an account
+
+When an administrator locks an account, call `UpdateSecurityStampAsync` in the same Command as `SetLockoutEndDateAsync`.
+
+```csharp
+public async Task LockAsync(UuidV7 accountId)
+{
+    UserAccount account = await GetAsync(accountId);
+    (await users.SetLockoutEndDateAsync(account, DateTimeOffset.MaxValue)).ToResult().ThrowIfFailure();
+    (await users.UpdateSecurityStampAsync(account)).ToResult().ThrowIfFailure();
+}
+```
+
+These operations can fail in the user validation that runs after the value is changed.
+If you return the failure as a `Result`, only the lockout end date may be saved without changing the security stamp, so throw an exception with `ThrowIfFailure` to discard the changes.
+
+Lockout only rejects new sign-ins; it does not invalidate cookies that have already been issued.
+If you also change the security stamp, signed-in sessions end at the next validation.
+If the account is locked after `Verify*` succeeds and before the cookie is issued, the issued cookie also becomes invalid at the next validation.
+
+However, `VerifyRecoveryCodeAsync` does not check whether the user is locked out (see [Identity behavior](#identity-behavior)).
+To also prevent a user who is locked in the middle of two-factor authentication from signing in with a recovery code, check `IsLockedOutAsync` first in the Command that verifies the recovery code.
+
+> [!NOTE]
+> Getting the user again just before issuing the cookie does not detect this lock.
+> The Command and the presentation layer use the same `DbContext`, so the tracked user is returned as is.
+
+## Overrides in SignInManager
+
+`Verify*` do not use `SignInManager<TUser>`.
+Overriding the following members in a class derived from `SignInManager<TUser>` does not change the results of `Verify*`, and causes no warning or exception.
+To change the decisions, use the following instead.
+
+| Member of `SignInManager<TUser>` | Alternative |
+|---|---|
+| `CanSignInAsync`, `PreSignInCheck` | For the confirmation state of the account, register an implementation of `IUserConfirmation<TUser>` (used when `SignIn.RequireConfirmedAccount` is `true`). For business conditions such as a deactivated member, decide in the Command |
+| `IsTwoFactorEnabledAsync` | Override `GetTwoFactorEnabledAsync` in a class derived from `UserManager<TUser>`. Even if it returns `true`, two-factor authentication is not required when the user has no available two-factor method. To reject the sign-in in that case, check in the Command whether the result of `GetValidTwoFactorProvidersAsync` is empty |
+| `IsLockedOut` | Override `IsLockedOutAsync` in a class derived from `UserManager<TUser>` |
+| `ResetLockout` | Override `ResetAccessFailedCountAsync` in a class derived from `UserManager<TUser>` |
+
 ## Differences caused by leaving saving to the Unit of Work
 
 Compared with `AddEntityFrameworkStores`, the following points differ.

@@ -146,6 +146,17 @@ builder.Services.AddAuthentication(IdentityConstants.ApplicationScheme)
 `AddIdentityCookies` registers four cookies: the application cookie, the external login cookie, the two-factor pending cookie, and the "remember this browser" cookie.
 `AddIdentity` also registers the cookies, so use `AddIdentityCore` to be able to register the cookies in the presentation layer.
 
+> [!NOTE]
+> The services registered by `AddSignInManager` depend on the web authentication services (`AddAuthentication`).
+> If you share the infrastructure layer registration with a non-web host such as a batch application, the dependency injection validation at startup throws an exception in the development environment of that host.
+> In that case, remove `AddSignInManager` from the infrastructure layer registration, and register it only in the web application.
+> If you use `AddDefaultTokenProviders`, also call `services.AddDataProtection()` in the non-web host. It registers the services required to create and validate tokens.
+> To validate tokens created in one host (such as password reset tokens) in the other, share the Data Protection key storage location between the hosts, and specify the same name with `SetApplicationName` in both.
+>
+> ```csharp
+> new IdentityBuilder(typeof(UserAccount), builder.Services).AddSignInManager();
+> ```
+
 ### AddD3FragmentsStores
 
 `AddD3FragmentsStores<TContext>` registers a user store (and a role store when roles are used) that leaves saving to the Unit of Work.

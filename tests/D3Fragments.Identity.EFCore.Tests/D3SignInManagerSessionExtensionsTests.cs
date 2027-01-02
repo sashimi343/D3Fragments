@@ -76,7 +76,7 @@ public class D3SignInManagerSessionExtensionsTests
         (host, _, _) => host.RunWithHttpContextAsync(async (_, signInManager, user) =>
         {
             var rememberedUserId = await signInManager.GetTwoFactorClientRememberedUserIdAsync();
-            var result = await signInManager.VerifyPasswordAsync(user, SignInTestHost.Password, true, rememberedUserId == user.Id.ToString());
+            var result = await signInManager.UserManager.VerifyPasswordAsync(user, SignInTestHost.Password, true, rememberedUserId == user.Id.ToString());
             if (result.Succeeded)
             {
                 await signInManager.CompleteSignInAsync(user, isPersistent);
@@ -152,7 +152,7 @@ public class D3SignInManagerSessionExtensionsTests
         {
             var user = (await signInManager.GetTwoFactorAuthenticationUserAsync())!;
             var code = await provider.Users().GenerateTwoFactorTokenAsync(user, TokenOptions.DefaultEmailProvider);
-            var result = await signInManager.VerifyTwoFactorCodeAsync(user, TokenOptions.DefaultEmailProvider, code);
+            var result = await signInManager.UserManager.VerifyTwoFactorCodeAsync(user, TokenOptions.DefaultEmailProvider, code);
             if (result.Succeeded)
             {
                 await signInManager.CompleteTwoFactorSignInAsync(user, isPersistent, rememberClient);
@@ -182,7 +182,7 @@ public class D3SignInManagerSessionExtensionsTests
             Pending((host, _, code) => host.RunWithHttpContextAsync(async (_, signInManager, _) =>
             {
                 var user = (await signInManager.GetTwoFactorAuthenticationUserAsync())!;
-                var result = await signInManager.VerifyRecoveryCodeAsync(user, code!);
+                var result = await signInManager.UserManager.VerifyRecoveryCodeAsync(user, code!);
                 await signInManager.CompleteTwoFactorSignInAsync(user, isPersistent: false, rememberClient: false);
                 return result.ToString();
             })));
@@ -201,7 +201,7 @@ public class D3SignInManagerSessionExtensionsTests
         {
             var user = (await provider.Users().FindByLoginAsync(LoginProvider, "key"))!;
             var rememberedUserId = await signInManager.GetTwoFactorClientRememberedUserIdAsync();
-            var result = await signInManager.VerifyExternalLoginAsync(user, rememberedUserId == user.Id.ToString());
+            var result = await signInManager.UserManager.VerifySignInAsync(user, rememberedUserId == user.Id.ToString());
             if (result.Succeeded)
             {
                 await signInManager.CompleteSignInAsync(user, isPersistent: false, LoginProvider);
