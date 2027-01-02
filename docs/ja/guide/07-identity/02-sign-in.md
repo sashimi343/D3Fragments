@@ -80,6 +80,11 @@ public sealed record SignInWithPasswordCommand(string UserName, string Password,
 
 やり直しの動作と注意点は、[競合したらやり直す](../04-application/02-pipeline-and-transactions.md#競合したらやり直す) を参照してください。
 
+> [!WARNING]
+> パスキーでサインインする Command には `IRetryOnConflict` を追加しないでください。
+> 署名回数は Command の前に検証した値のため、やり直すと、先に保存された新しい署名回数を古い値で上書きすることがあります。
+> 競合した場合は、パスキーの検証からやり直してください。
+
 ## パスワード
 
 インフラストラクチャ層ではユーザーを探して `VerifyPasswordAsync` を呼び出します。
@@ -299,18 +304,18 @@ switch (outcome.Status)
 `VerifySignInAsync` は、サインインの可否、ロックアウト、二要素認証の要否を確認します。
 
 ```csharp
-public async Task<Result<SignInOutcome>> ResetPasswordAndSignInAsync(UuidV7 accountId, string token, string newPassword)
+public async Task<SignInOutcome> ResetPasswordAndSignInAsync(UuidV7 accountId, string token, string newPassword)
 {
     UserAccount account = await GetAsync(accountId);
-    Result reset = (await users.ResetPasswordAsync(account, token, newPassword)).ToResult();
-    if (reset.IsFailure)
-    {
-        return Result<SignInOutcome>.Failure(reset.Errors);
-    }
+    (await users.ResetPasswordAsync(account, token, newPassword)).ToResult().ThrowIfFailure();
     SignInResult result = await users.VerifySignInAsync(account, isTwoFactorClientRemembered: false);
     return ToOutcome(result, account);
 }
 ```
+
+`ResetPasswordAsync` は、パスワードを変更した後のユーザーの検証で失敗することがあります。
+失敗を `Result` で返すと、変更したパスワードが保存されます。
+`ThrowIfFailure` で例外にして、変更を破棄してください。
 
 プレゼンテーション層では、パスワードでのログインと同じように、結果に応じて `CompleteSignInAsync` または `BeginTwoFactorSignInAsync` を呼び出します。
 この場合も、`CompleteSignInAsync` が発行する Cookie の `amr` クレームは `pwd` になります。

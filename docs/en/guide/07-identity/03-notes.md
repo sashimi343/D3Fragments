@@ -48,13 +48,16 @@ Which operations keep the session and which ones sign out other sessions is up t
 When an administrator locks an account, call `UpdateSecurityStampAsync` in the same Command as `SetLockoutEndDateAsync`.
 
 ```csharp
-public async Task<Result> LockAsync(UuidV7 accountId)
+public async Task LockAsync(UuidV7 accountId)
 {
     UserAccount account = await GetAsync(accountId);
-    Result locked = (await users.SetLockoutEndDateAsync(account, DateTimeOffset.MaxValue)).ToResult();
-    return locked.IsFailure ? locked : (await users.UpdateSecurityStampAsync(account)).ToResult();
+    (await users.SetLockoutEndDateAsync(account, DateTimeOffset.MaxValue)).ToResult().ThrowIfFailure();
+    (await users.UpdateSecurityStampAsync(account)).ToResult().ThrowIfFailure();
 }
 ```
+
+These operations can fail in the user validation that runs after the value is changed.
+If you return the failure as a `Result`, only the lockout end date may be saved without changing the security stamp, so throw an exception with `ThrowIfFailure` to discard the changes.
 
 Lockout only rejects new sign-ins; it does not invalidate cookies that have already been issued.
 If you also change the security stamp, signed-in sessions end at the next validation.
@@ -76,7 +79,7 @@ To change the decisions, use the following instead.
 | Member of `SignInManager<TUser>` | Alternative |
 |---|---|
 | `CanSignInAsync`, `PreSignInCheck` | For the confirmation state of the account, register an implementation of `IUserConfirmation<TUser>` (used when `SignIn.RequireConfirmedAccount` is `true`). For business conditions such as a deactivated member, decide in the Command |
-| `IsTwoFactorEnabledAsync` | Override `GetTwoFactorEnabledAsync` in a class derived from `UserManager<TUser>` |
+| `IsTwoFactorEnabledAsync` | Override `GetTwoFactorEnabledAsync` in a class derived from `UserManager<TUser>`. Even if it returns `true`, two-factor authentication is not required when the user has no available two-factor method. To reject the sign-in in that case, check in the Command whether the result of `GetValidTwoFactorProvidersAsync` is empty |
 | `IsLockedOut` | Override `IsLockedOutAsync` in a class derived from `UserManager<TUser>` |
 | `ResetLockout` | Override `ResetAccessFailedCountAsync` in a class derived from `UserManager<TUser>` |
 

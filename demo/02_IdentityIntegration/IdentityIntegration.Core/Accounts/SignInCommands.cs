@@ -30,7 +30,8 @@ public sealed class SignInWithRecoveryCodeCommandHandler(IAccountAuthenticator a
         authenticator.SignInWithRecoveryCodeAsync(request.AccountId, request.RecoveryCode);
 }
 
-public sealed record SignInWithPasskeyCommand(UuidV7 AccountId, byte[] CredentialId, uint SignCount, bool IsBackedUp) : ICommand<SignInOutcome>, IRetryOnConflict;
+// Not IRetryOnConflict: SignCount was verified before the Command, so a retry could overwrite a newer count saved by another sign-in
+public sealed record SignInWithPasskeyCommand(UuidV7 AccountId, byte[] CredentialId, uint SignCount, bool IsBackedUp) : ICommand<SignInOutcome>;
 
 public sealed class SignInWithPasskeyCommandHandler(IAccountAuthenticator authenticator) : IRequestHandler<SignInWithPasskeyCommand, SignInOutcome>
 {

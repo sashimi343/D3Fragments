@@ -49,13 +49,16 @@ public async Task<IActionResult> OnPostEnableEmailAsync()
 管理者がアカウントをロックする場合は、`SetLockoutEndDateAsync` と同じ Command で `UpdateSecurityStampAsync` も呼び出します。
 
 ```csharp
-public async Task<Result> LockAsync(UuidV7 accountId)
+public async Task LockAsync(UuidV7 accountId)
 {
     UserAccount account = await GetAsync(accountId);
-    Result locked = (await users.SetLockoutEndDateAsync(account, DateTimeOffset.MaxValue)).ToResult();
-    return locked.IsFailure ? locked : (await users.UpdateSecurityStampAsync(account)).ToResult();
+    (await users.SetLockoutEndDateAsync(account, DateTimeOffset.MaxValue)).ToResult().ThrowIfFailure();
+    (await users.UpdateSecurityStampAsync(account)).ToResult().ThrowIfFailure();
 }
 ```
+
+これらの操作は、値を変更した後のユーザーの検証で失敗することがあります。
+失敗を `Result` で返すと、security stamp を変えないままロックの期限だけが保存されることがあるため、`ThrowIfFailure` で例外にして変更を破棄してください。
 
 ロックアウトは新しいサインインを拒否するだけで、発行済みの Cookie は無効になりません。
 security stamp も変えると、次の検証でログイン中のセッションが切れます。
@@ -77,7 +80,7 @@ security stamp も変えると、次の検証でログイン中のセッショ�
 | `SignInManager<TUser>` のメンバー | 代わりの方法 |
 |---|---|
 | `CanSignInAsync`、`PreSignInCheck` | アカウントの確認状態は、`IUserConfirmation<TUser>` の実装を登録する（`SignIn.RequireConfirmedAccount` を `true` にした場合に使われる）。会員の無効化などの業務上の条件は、Command で判定する |
-| `IsTwoFactorEnabledAsync` | `UserManager<TUser>` の派生クラスで `GetTwoFactorEnabledAsync` をオーバーライドする |
+| `IsTwoFactorEnabledAsync` | `UserManager<TUser>` の派生クラスで `GetTwoFactorEnabledAsync` をオーバーライドする。`true` を返しても、ユーザーが使える二要素認証の方法がなければ二要素認証は要求されない。その場合にサインインを拒否するには、Command で `GetValidTwoFactorProvidersAsync` の結果が空かを確認する |
 | `IsLockedOut` | `UserManager<TUser>` の派生クラスで `IsLockedOutAsync` をオーバーライドする |
 | `ResetLockout` | `UserManager<TUser>` の派生クラスで `ResetAccessFailedCountAsync` をオーバーライドする |
 

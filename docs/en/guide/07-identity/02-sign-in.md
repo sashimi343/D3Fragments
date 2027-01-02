@@ -79,6 +79,11 @@ public sealed record SignInWithPasswordCommand(string UserName, string Password,
 
 See [Retrying on conflict](../04-application/02-pipeline-and-transactions.md#retrying-on-conflict) for how retries work and what to watch out for.
 
+> [!WARNING]
+> Do not add `IRetryOnConflict` to the Command that signs in with a passkey.
+> The signature count was verified before the Command, so a retry can overwrite a newer signature count that was saved first with the older value.
+> On a conflict, start again from the passkey verification.
+
 ## Password
 
 In the infrastructure layer, find the user and call `VerifyPasswordAsync`.
@@ -298,18 +303,18 @@ When you sign the user in automatically after a password reset or a registration
 `VerifySignInAsync` checks whether the user can sign in, whether the user is locked out, and whether two-factor authentication is required.
 
 ```csharp
-public async Task<Result<SignInOutcome>> ResetPasswordAndSignInAsync(UuidV7 accountId, string token, string newPassword)
+public async Task<SignInOutcome> ResetPasswordAndSignInAsync(UuidV7 accountId, string token, string newPassword)
 {
     UserAccount account = await GetAsync(accountId);
-    Result reset = (await users.ResetPasswordAsync(account, token, newPassword)).ToResult();
-    if (reset.IsFailure)
-    {
-        return Result<SignInOutcome>.Failure(reset.Errors);
-    }
+    (await users.ResetPasswordAsync(account, token, newPassword)).ToResult().ThrowIfFailure();
     SignInResult result = await users.VerifySignInAsync(account, isTwoFactorClientRemembered: false);
     return ToOutcome(result, account);
 }
 ```
+
+`ResetPasswordAsync` can fail in the user validation that runs after the password is changed.
+If you return the failure as a `Result`, the changed password is saved.
+Throw an exception with `ThrowIfFailure` to discard the changes.
 
 In the presentation layer, call `CompleteSignInAsync` or `BeginTwoFactorSignInAsync` according to the outcome, in the same way as password sign-in.
 In this case too, the `amr` claim of the cookie issued by `CompleteSignInAsync` is `pwd`.
