@@ -16,9 +16,12 @@ The `SignInManager<TUser>` methods and the methods to use instead are as follows
 | `TwoFactorSignInAsync`, `TwoFactorAuthenticatorSignInAsync` | `VerifyTwoFactorCodeAsync` | `CompleteTwoFactorSignInAsync` |
 | `TwoFactorRecoveryCodeSignInAsync` | `VerifyRecoveryCodeAsync` | `CompleteTwoFactorSignInAsync` |
 | `PasskeySignInAsync` | `VerifyPasskeyAsync` | `PerformPasskeyAssertionAsync` (before the Command), `CompleteSignInAsync` |
-| `ExternalLoginSignInAsync` | `VerifyExternalLoginAsync` | `CompleteSignInAsync` / `BeginTwoFactorSignInAsync` |
+| `ExternalLoginSignInAsync` | `VerifySignInAsync` | `CompleteSignInAsync` / `BeginTwoFactorSignInAsync` |
 
 Calling the methods in the left column triggers a [DFR0017](../../analyzers/DFR0017.md) warning.
+
+`Verify*` are extension methods of `UserManager<TUser>`.
+They also work in hosts that do not register `SignInManager<TUser>`, such as batch applications.
 
 The `Verify*` methods follow the same steps as the corresponding `SignInManager<TUser>` methods and return the same `SignInResult`.
 Return sign-in failures as results, not as exceptions.
@@ -63,6 +66,19 @@ private static SignInOutcome ToOutcome(SignInResult result, UserAccount account)
 }
 ```
 
+## Retrying on conflict
+
+When sign-ins to the same account fail at the same time, saving the count of failed attempts can conflict.
+The conflicting Command ends with a `ConcurrencyConflictOccurredException`, and that failure is not counted.
+Add `IRetryOnConflict` to sign-in Commands so that they read the latest state and retry.
+
+```csharp
+public sealed record SignInWithPasswordCommand(string UserName, string Password, string? RememberedAccountId)
+    : ICommand<SignInOutcome>, IRetryOnConflict;
+```
+
+See [Retrying on conflict](../04-application/02-pipeline-and-transactions.md#retrying-on-conflict) for how retries work and what to watch out for.
+
 ## Password
 
 In the infrastructure layer, find the user and call `VerifyPasswordAsync`.
@@ -76,7 +92,7 @@ public async Task<SignInOutcome> SignInWithPasswordAsync(string userName, string
     {
         return SignInOutcome.Failed;
     }
-    SignInResult result = await signIn.VerifyPasswordAsync(
+    SignInResult result = await users.VerifyPasswordAsync(
         account, password, lockoutOnFailure: true, isTwoFactorClientRemembered: rememberedAccountId == account.Id.ToString());
     return ToOutcome(result, account);
 }
@@ -129,7 +145,7 @@ public async Task<SignInOutcome> SignInWithTwoFactorCodeAsync(UuidV7 accountId, 
     string provider = method == TwoFactorMethod.Authenticator
         ? users.Options.Tokens.AuthenticatorTokenProvider
         : TokenOptions.DefaultEmailProvider;
-    SignInResult result = await signIn.VerifyTwoFactorCodeAsync(account, provider, code);
+    SignInResult result = await users.VerifyTwoFactorCodeAsync(account, provider, code);
     return ToOutcome(result, account);
 }
 ```
@@ -226,7 +242,7 @@ await SignInManager.CompleteSignInAsync(assertion.User, isPersistent: false);
 
 ```csharp
 // Infrastructure layer: mark the signature count and backup state to be saved
-SignInResult result = await signIn.VerifyPasskeyAsync(account, credentialId, signCount, isBackedUp);
+SignInResult result = await users.VerifyPasskeyAsync(account, credentialId, signCount, isBackedUp);
 ```
 
 Like `PasskeySignInAsync`, `VerifyPasskeyAsync` does not require two-factor authentication (it treats a passkey as sufficiently strong authentication).
@@ -239,7 +255,7 @@ Verify with `PerformPasskeyAttestationAsync` (presentation layer), pass the resu
 ## External login
 
 When returning from the external identity provider, read the authentication result with `GetExternalLoginInfoAsync` (it does not change the database).
-In the infrastructure layer, find the user with `FindByLoginAsync` and call `VerifyExternalLoginAsync`.
+In the infrastructure layer, find the user with `FindByLoginAsync` and call `VerifySignInAsync`.
 
 ```csharp
 public async Task<SignInOutcome> SignInWithExternalLoginAsync(string loginProvider, string providerKey, string? rememberedAccountId)
@@ -248,7 +264,7 @@ public async Task<SignInOutcome> SignInWithExternalLoginAsync(string loginProvid
     {
         return new SignInOutcome(SignInStatus.NotRegistered);
     }
-    SignInResult result = await signIn.VerifyExternalLoginAsync(
+    SignInResult result = await users.VerifySignInAsync(
         account, isTwoFactorClientRemembered: rememberedAccountId == account.Id.ToString());
     return ToOutcome(result, account);
 }
@@ -273,7 +289,33 @@ switch (outcome.Status)
 `CompleteSignInAsync` with a `loginProvider` also removes the external login cookie.
 
 If no user is linked to the external login (the first sign-in), create the user (`CreateAsync`) and link the external login (`AddLoginAsync`) in one Command.
-To save the authentication tokens of the external identity provider, call `UpdateExternalAuthenticationTokensAsync` in the same Command (it only changes the database).
+To save the authentication tokens of the external identity provider, call `UserManager<TUser>.SetAuthenticationTokenAsync` in the same Command.
+
+## Sign-in without verifying a password
+
+When you sign the user in automatically after a password reset or a registration, no password is verified.
+`CompleteSignInAsync` issues the cookie without checking whether the user can sign in, so call `VerifySignInAsync` in the Command first.
+`VerifySignInAsync` checks whether the user can sign in, whether the user is locked out, and whether two-factor authentication is required.
+
+```csharp
+public async Task<Result<SignInOutcome>> ResetPasswordAndSignInAsync(UuidV7 accountId, string token, string newPassword)
+{
+    UserAccount account = await GetAsync(accountId);
+    Result reset = (await users.ResetPasswordAsync(account, token, newPassword)).ToResult();
+    if (reset.IsFailure)
+    {
+        return Result<SignInOutcome>.Failure(reset.Errors);
+    }
+    SignInResult result = await users.VerifySignInAsync(account, isTwoFactorClientRemembered: false);
+    return ToOutcome(result, account);
+}
+```
+
+In the presentation layer, call `CompleteSignInAsync` or `BeginTwoFactorSignInAsync` according to the outcome, in the same way as password sign-in.
+
+> [!WARNING]
+> `VerifySignInAsync` does not verify the identity of the user.
+> Call it after verifying the user by other means, such as validating the reset token.
 
 ## Sign-out
 
@@ -288,7 +330,13 @@ public async Task<IActionResult> OnPostAsync()
 }
 ```
 
+### Signing out from all devices
+
+`SignOutAsync` only removes the cookies of the browser that performed the operation.
+To end the sessions on other devices as well, call `UserManager<TUser>.UpdateSecurityStampAsync` in a Command, and then call `SignOutAsync`.
+The sessions on other devices end the next time the security stamp is validated (see [Security stamps and re-issuing cookies](03-notes.md#security-stamps-and-re-issuing-cookies)).
+
 ## Related APIs
 
-- @D3Fragments.Identity.EFCore.D3SignInManagerVerificationExtensions
+- @D3Fragments.Identity.EFCore.D3UserManagerVerificationExtensions
 - @D3Fragments.AspNetCore.Identity.D3SignInManagerSessionExtensions

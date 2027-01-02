@@ -2,13 +2,14 @@ using System.Globalization;
 using System.Security.Cryptography;
 
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace D3Fragments.Identity.EFCore.Tests;
 
 /// <summary>
 /// 同じ初期状態から標準のSignInManagerのメソッドと拡張メソッドを実行し、結果と保存された状態が一致することを確かめる
 /// </summary>
-public class D3SignInManagerVerificationExtensionsTests
+public class D3UserManagerVerificationExtensionsTests
 {
     private delegate Task<SignInResult> SignIn(SignInTestHost host, Account account, string? code);
 
@@ -73,7 +74,7 @@ public class D3SignInManagerVerificationExtensionsTests
         };
 
     private static SignIn VerifyPassword(string password, bool lockoutOnFailure = true, bool remembered = false) =>
-        (host, _, _) => host.RunAsync((_, signInManager, user) => signInManager.VerifyPasswordAsync(user, password, lockoutOnFailure, remembered));
+        (host, _, _) => host.RunAsync((_, signInManager, user) => signInManager.UserManager.VerifyPasswordAsync(user, password, lockoutOnFailure, remembered));
 
     [Fact]
     public async Task VerifyPasswordAsync_正しいパスワードなら成功し失敗回数をリセットする()
@@ -204,7 +205,7 @@ public class D3SignInManagerVerificationExtensionsTests
 
     private static SignIn VerifyTwoFactor(string provider, Func<UserManager<Account>, Account, Task<string>> code) =>
         (host, _, _) => host.RunAsync(async (provider2, signInManager, user) =>
-            await signInManager.VerifyTwoFactorCodeAsync(user, provider, await code(provider2.Users(), user)));
+            await signInManager.UserManager.VerifyTwoFactorCodeAsync(user, provider, await code(provider2.Users(), user)));
 
     private static Task<string> EmailCode(UserManager<Account> users, Account account) =>
         users.GenerateTwoFactorTokenAsync(account, TokenOptions.DefaultEmailProvider);
@@ -321,7 +322,7 @@ public class D3SignInManagerVerificationExtensionsTests
         };
 
     private static SignIn VerifyRecovery(string? overrideCode = null) =>
-        (host, _, code) => host.RunAsync((_, signInManager, user) => signInManager.VerifyRecoveryCodeAsync(user, overrideCode ?? code!));
+        (host, _, code) => host.RunAsync((_, signInManager, user) => signInManager.UserManager.VerifyRecoveryCodeAsync(user, overrideCode ?? code!));
 
     [Fact]
     public async Task VerifyRecoveryCodeAsync_正しいコードなら成功しコードを使用済みにして失敗回数をリセットする()
@@ -351,7 +352,7 @@ public class D3SignInManagerVerificationExtensionsTests
         Assert.True(result.Succeeded);
     }
 
-    // ---------------- 外部ログイン
+    // ---------------- パスワードを検証しないサインイン（外部ログインで標準のメソッドと比べる）
 
     private const string LoginProvider = "External";
 
@@ -370,14 +371,14 @@ public class D3SignInManagerVerificationExtensionsTests
 
     private static SignIn VerifyExternal(bool remembered = false, bool bypassTwoFactor = false) =>
         (host, _, _) => host.RunAsync(async (provider, signInManager, _) =>
-            await signInManager.VerifyExternalLoginAsync((await provider.Users().FindByLoginAsync(LoginProvider, "key"))!, remembered, bypassTwoFactor));
+            await signInManager.UserManager.VerifySignInAsync((await provider.Users().FindByLoginAsync(LoginProvider, "key"))!, remembered, bypassTwoFactor));
 
     [Theory]
     [InlineData(false, false, false)]
     [InlineData(true, false, false)]
     [InlineData(true, true, false)]
     [InlineData(true, false, true)]
-    public async Task VerifyExternalLoginAsync_二要素認証の要否をIdentityと同じく判定する(bool twoFactor, bool remembered, bool bypassTwoFactor)
+    public async Task VerifySignInAsync_外部ログインで二要素認証の要否をIdentityと同じく判定する(bool twoFactor, bool remembered, bool bypassTwoFactor)
     {
         var (result, _) = await AssertEquivalentAsync(
             Arrange(AddLogin, twoFactor ? TwoFactorSetup.EnableAsync : (_, _) => Task.CompletedTask),
@@ -388,11 +389,103 @@ public class D3SignInManagerVerificationExtensionsTests
     }
 
     [Fact]
-    public async Task VerifyExternalLoginAsync_ロックアウト中ならLockedOutになる()
+    public async Task VerifySignInAsync_外部ログインでロックアウト中ならLockedOutになる()
     {
         var (result, _) = await AssertEquivalentAsync(Arrange(AddLogin, Lock), OriginalExternal(), VerifyExternal());
 
         Assert.True(result.IsLockedOut);
+    }
+
+    [Fact]
+    public async Task VerifySignInAsync_サインインできないユーザーはNotAllowedになる()
+    {
+        var (result, _) = await AssertEquivalentAsync(Arrange(AddLogin, Unconfirm), OriginalExternal(), VerifyExternal(), RequireConfirmedEmail);
+
+        Assert.True(result.IsNotAllowed);
+    }
+
+    // ---------------- サインインの可否と二要素認証の要否の判定（標準の SignInManager.CanSignInAsync・IsTwoFactorEnabledAsync と比べる）
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task 電話番号の確認が必要なら確認済みのユーザーだけがサインインできる(bool confirmed, bool expected)
+    {
+        var (result, _) = await AssertEquivalentAsync(
+            Arrange((_, account) =>
+            {
+                account.PhoneNumber = "0000000000";
+                account.PhoneNumberConfirmed = confirmed;
+                return Task.CompletedTask;
+            }),
+            OriginalPassword(SignInTestHost.Password),
+            VerifyPassword(SignInTestHost.Password),
+            options => options.SignIn.RequireConfirmedPhoneNumber = true);
+
+        Assert.Equal(expected, result.Succeeded);
+        Assert.Equal(!expected, result.IsNotAllowed);
+    }
+
+    [Theory]
+    [InlineData("taro", true)]
+    [InlineData("hanako", false)]
+    public async Task アカウントの確認が必要なら登録したIUserConfirmationで判定する(string confirmedUserName, bool expected)
+    {
+        var (result, _) = await AssertEquivalentAsync(
+            Arrange(),
+            OriginalPassword(SignInTestHost.Password),
+            VerifyPassword(SignInTestHost.Password),
+            options => options.SignIn.RequireConfirmedAccount = true,
+            builder => builder.Services.AddSingleton<IUserConfirmation<Account>>(new UserNameConfirmation(confirmedUserName)));
+
+        Assert.Equal(expected, result.Succeeded);
+        Assert.Equal(!expected, result.IsNotAllowed);
+    }
+
+    [Fact]
+    public async Task 使える二要素認証の方法がなければ二要素認証を要求しない()
+    {
+        var (result, _) = await AssertEquivalentAsync(
+            Arrange(
+                (users, account) => users.SetTwoFactorEnabledAsync(account, true),
+                Unconfirm),
+            OriginalPassword(SignInTestHost.Password),
+            VerifyPassword(SignInTestHost.Password));
+
+        Assert.True(result.Succeeded);
+    }
+
+    [Fact]
+    public async Task 二要素認証に対応していなければ二要素認証を要求しない()
+    {
+        var (result, _) = await AssertEquivalentAsync(
+            Arrange(TwoFactorSetup.EnableAsync),
+            OriginalPassword(SignInTestHost.Password),
+            VerifyPassword(SignInTestHost.Password),
+            configureBuilder: builder => builder.AddUserManager<NoTwoFactorUserManager>());
+
+        Assert.True(result.Succeeded);
+    }
+
+    [Fact]
+    public async Task SignInManagerを登録していないホストでも検証できる()
+    {
+        using var host = new IdentityTestHost(configureIdentity: options => options.SignIn.RequireConfirmedAccount = true);
+        await host.InScopeAsync(async provider =>
+        {
+            var users = provider.Users();
+            var account = new Account("taro") { Email = "taro@example.com", EmailConfirmed = true };
+            Assert.True((await users.CreateAsync(account, SignInTestHost.Password)).Succeeded);
+
+            Assert.Null(provider.GetService<SignInManager<Account>>());
+            Assert.True((await users.VerifyPasswordAsync(account, SignInTestHost.Password, lockoutOnFailure: true, isTwoFactorClientRemembered: false)).Succeeded);
+            Assert.True((await users.VerifySignInAsync(account, isTwoFactorClientRemembered: false)).Succeeded);
+        });
+    }
+
+    private sealed class UserNameConfirmation(string confirmedUserName) : IUserConfirmation<Account>
+    {
+        public Task<bool> IsConfirmedAsync(UserManager<Account> manager, Account user) => Task.FromResult(user.UserName == confirmedUserName);
     }
 
     // ---------------- パスキー（標準のメソッドは実際の認証器の署名が必要なため、拡張メソッドだけを確かめる）
@@ -408,7 +501,7 @@ public class D3SignInManagerVerificationExtensionsTests
 
     private static Task<(SignInResult Result, UserState State)> RunPasskeyAsync(
         Func<UserManager<Account>, Account, Task<string?>> arrange, byte[] credentialId, Action<IdentityOptions>? configureIdentity = null) =>
-        RunAsync(arrange, (host, _, _) => host.RunAsync((_, signInManager, user) => signInManager.VerifyPasskeyAsync(user, credentialId, 5, isBackedUp: true)), configureIdentity);
+        RunAsync(arrange, (host, _, _) => host.RunAsync((_, signInManager, user) => signInManager.UserManager.VerifyPasskeyAsync(user, credentialId, 5, isBackedUp: true)), configureIdentity);
 
     [Fact]
     public async Task VerifyPasskeyAsync_保存済みのパスキーなら成功し署名回数とバックアップ状態を更新する()
@@ -481,18 +574,19 @@ public class D3SignInManagerVerificationExtensionsTests
         await host.CreateUserAsync();
         await host.RunAsync(async (_, signInManager, user) =>
         {
-            SignInManager<Account> none = null!;
+            var users = signInManager.UserManager;
+            UserManager<Account> none = null!;
             await Assert.ThrowsAsync<ArgumentNullException>(() => none.VerifyPasswordAsync(user, "x", true, false));
-            await Assert.ThrowsAsync<ArgumentNullException>(() => signInManager.VerifyPasswordAsync(null!, "x", true, false));
+            await Assert.ThrowsAsync<ArgumentNullException>(() => users.VerifyPasswordAsync(null!, "x", true, false));
             await Assert.ThrowsAsync<ArgumentNullException>(() => none.VerifyTwoFactorCodeAsync(user, "p", "x"));
-            await Assert.ThrowsAsync<ArgumentNullException>(() => signInManager.VerifyTwoFactorCodeAsync(null!, "p", "x"));
+            await Assert.ThrowsAsync<ArgumentNullException>(() => users.VerifyTwoFactorCodeAsync(null!, "p", "x"));
             await Assert.ThrowsAsync<ArgumentNullException>(() => none.VerifyRecoveryCodeAsync(user, "x"));
-            await Assert.ThrowsAsync<ArgumentNullException>(() => signInManager.VerifyRecoveryCodeAsync(null!, "x"));
+            await Assert.ThrowsAsync<ArgumentNullException>(() => users.VerifyRecoveryCodeAsync(null!, "x"));
             await Assert.ThrowsAsync<ArgumentNullException>(() => none.VerifyPasskeyAsync(user, [], 0, false));
-            await Assert.ThrowsAsync<ArgumentNullException>(() => signInManager.VerifyPasskeyAsync(null!, [], 0, false));
-            await Assert.ThrowsAsync<ArgumentNullException>(() => signInManager.VerifyPasskeyAsync(user, null!, 0, false));
-            await Assert.ThrowsAsync<ArgumentNullException>(() => none.VerifyExternalLoginAsync(user, false));
-            await Assert.ThrowsAsync<ArgumentNullException>(() => signInManager.VerifyExternalLoginAsync(null!, false));
+            await Assert.ThrowsAsync<ArgumentNullException>(() => users.VerifyPasskeyAsync(null!, [], 0, false));
+            await Assert.ThrowsAsync<ArgumentNullException>(() => users.VerifyPasskeyAsync(user, null!, 0, false));
+            await Assert.ThrowsAsync<ArgumentNullException>(() => none.VerifySignInAsync(user, false));
+            await Assert.ThrowsAsync<ArgumentNullException>(() => users.VerifySignInAsync(null!, false));
             return 0;
         });
     }

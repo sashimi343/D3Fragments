@@ -4,9 +4,9 @@ using D3Fragments.Application;
 namespace IdentityIntegration.Core.Accounts;
 
 // Sign-in Commands only do the database side (access failure count, lockout, recovery code redemption, passkey signature count).
-// The presentation layer issues the cookie after the commit
+// The presentation layer issues the cookie after the commit. IRetryOnConflict retries when sign-ins to the same account conflict, so that no access failure is missed
 
-public sealed record SignInWithPasswordCommand(string UserName, string Password, string? RememberedAccountId) : ICommand<SignInOutcome>;
+public sealed record SignInWithPasswordCommand(string UserName, string Password, string? RememberedAccountId) : ICommand<SignInOutcome>, IRetryOnConflict;
 
 public sealed class SignInWithPasswordCommandHandler(IAccountAuthenticator authenticator) : IRequestHandler<SignInWithPasswordCommand, SignInOutcome>
 {
@@ -14,7 +14,7 @@ public sealed class SignInWithPasswordCommandHandler(IAccountAuthenticator authe
         authenticator.SignInWithPasswordAsync(request.UserName, request.Password, request.RememberedAccountId);
 }
 
-public sealed record SignInWithTwoFactorCodeCommand(UuidV7 AccountId, TwoFactorMethod Method, string Code) : ICommand<SignInOutcome>;
+public sealed record SignInWithTwoFactorCodeCommand(UuidV7 AccountId, TwoFactorMethod Method, string Code) : ICommand<SignInOutcome>, IRetryOnConflict;
 
 public sealed class SignInWithTwoFactorCodeCommandHandler(IAccountAuthenticator authenticator) : IRequestHandler<SignInWithTwoFactorCodeCommand, SignInOutcome>
 {
@@ -22,7 +22,7 @@ public sealed class SignInWithTwoFactorCodeCommandHandler(IAccountAuthenticator 
         authenticator.SignInWithTwoFactorCodeAsync(request.AccountId, request.Method, request.Code);
 }
 
-public sealed record SignInWithRecoveryCodeCommand(UuidV7 AccountId, string RecoveryCode) : ICommand<SignInOutcome>;
+public sealed record SignInWithRecoveryCodeCommand(UuidV7 AccountId, string RecoveryCode) : ICommand<SignInOutcome>, IRetryOnConflict;
 
 public sealed class SignInWithRecoveryCodeCommandHandler(IAccountAuthenticator authenticator) : IRequestHandler<SignInWithRecoveryCodeCommand, SignInOutcome>
 {
@@ -30,7 +30,7 @@ public sealed class SignInWithRecoveryCodeCommandHandler(IAccountAuthenticator a
         authenticator.SignInWithRecoveryCodeAsync(request.AccountId, request.RecoveryCode);
 }
 
-public sealed record SignInWithPasskeyCommand(UuidV7 AccountId, byte[] CredentialId, uint SignCount, bool IsBackedUp) : ICommand<SignInOutcome>;
+public sealed record SignInWithPasskeyCommand(UuidV7 AccountId, byte[] CredentialId, uint SignCount, bool IsBackedUp) : ICommand<SignInOutcome>, IRetryOnConflict;
 
 public sealed class SignInWithPasskeyCommandHandler(IAccountAuthenticator authenticator) : IRequestHandler<SignInWithPasskeyCommand, SignInOutcome>
 {
@@ -38,7 +38,7 @@ public sealed class SignInWithPasskeyCommandHandler(IAccountAuthenticator authen
         authenticator.SignInWithPasskeyAsync(request.AccountId, request.CredentialId, request.SignCount, request.IsBackedUp);
 }
 
-public sealed record SignInWithExternalLoginCommand(string LoginProvider, string ProviderKey, string? RememberedAccountId) : ICommand<SignInOutcome>;
+public sealed record SignInWithExternalLoginCommand(string LoginProvider, string ProviderKey, string? RememberedAccountId) : ICommand<SignInOutcome>, IRetryOnConflict;
 
 public sealed class SignInWithExternalLoginCommandHandler(IAccountAuthenticator authenticator) : IRequestHandler<SignInWithExternalLoginCommand, SignInOutcome>
 {

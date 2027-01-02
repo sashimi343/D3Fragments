@@ -226,3 +226,21 @@ public sealed class NoSecurityStampUserManager(
 {
     public override bool SupportsUserSecurityStamp => false;
 }
+
+/// <summary>
+/// 二要素認証に対応していないストアを使う場合と同じ動作にするUserManager
+/// </summary>
+public sealed class NoTwoFactorUserManager(
+    IUserStore<Account> store,
+    Microsoft.Extensions.Options.IOptions<IdentityOptions> optionsAccessor,
+    IPasswordHasher<Account> passwordHasher,
+    IEnumerable<IUserValidator<Account>> userValidators,
+    IEnumerable<IPasswordValidator<Account>> passwordValidators,
+    ILookupNormalizer keyNormalizer,
+    IdentityErrorDescriber errors,
+    IServiceProvider services,
+    Microsoft.Extensions.Logging.ILogger<UserManager<Account>> logger)
+    : UserManager<Account>(store, optionsAccessor, passwordHasher, userValidators, passwordValidators, keyNormalizer, errors, services, logger)
+{
+    public override bool SupportsUserTwoFactor => false;
+}

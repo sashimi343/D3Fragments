@@ -15,7 +15,7 @@ Which authentication methods to use (password, two-factor authentication, passke
 | Building block | Package | Layer | Contents |
 |---|---|---|---|
 | `AddD3FragmentsStores` | `Sashimi343.D3Fragments.Identity.EFCore` | Infrastructure layer | Registers user and role stores that leave saving to the Unit of Work |
-| `Verify*` extension methods | `Sashimi343.D3Fragments.Identity.EFCore` | Infrastructure layer | Perform only the database side of the `SignInManager<TUser>` sign-in methods |
+| `Verify*` extension methods | `Sashimi343.D3Fragments.Identity.EFCore` | Infrastructure layer | Perform only the database side of the `SignInManager<TUser>` sign-in methods with `UserManager<TUser>` |
 | `ToResult` extension methods | `Sashimi343.D3Fragments.Identity.EFCore` | Infrastructure layer | Convert an `IdentityResult` into a `Result` |
 | Cookie-side extension methods | `Sashimi343.D3Fragments.AspNetCore` (namespace `D3Fragments.AspNetCore.Identity`) | Presentation layer | Perform only the cookie side of the `SignInManager<TUser>` sign-in methods |
 | [DFR0017](../../analyzers/DFR0017.md) | `Sashimi343.D3Fragments.Analyzers` | All | Warns about calls to methods that write to the database and operate on cookies at the same time |
@@ -23,8 +23,8 @@ Which authentication methods to use (password, two-factor authentication, passke
 | Page | Contents |
 |---|---|
 | [Setup](01-setup.md) | `DbContext`, the user type and the business user, service registration, converting `IdentityResult` |
-| [Sign-in and sign-out](02-sign-in.md) | Password, two-factor authentication, recovery codes, passkeys, external login, sign-out |
-| [Notes](03-notes.md) | Security stamps and re-issuing cookies, differences caused by leaving saving to the Unit of Work, Identity behavior |
+| [Sign-in and sign-out](02-sign-in.md) | Password, two-factor authentication, recovery codes, passkeys, external login, sign-in without verifying a password, sign-out |
+| [Notes](03-notes.md) | Security stamps and re-issuing cookies, locking an account, overrides in `SignInManager<TUser>`, differences caused by leaving saving to the Unit of Work, Identity behavior |
 
 ## Division of work between layers
 

@@ -16,9 +16,12 @@
 | `TwoFactorSignInAsync`、`TwoFactorAuthenticatorSignInAsync` | `VerifyTwoFactorCodeAsync` | `CompleteTwoFactorSignInAsync` |
 | `TwoFactorRecoveryCodeSignInAsync` | `VerifyRecoveryCodeAsync` | `CompleteTwoFactorSignInAsync` |
 | `PasskeySignInAsync` | `VerifyPasskeyAsync` | `PerformPasskeyAssertionAsync`（Command の前）、`CompleteSignInAsync` |
-| `ExternalLoginSignInAsync` | `VerifyExternalLoginAsync` | `CompleteSignInAsync` / `BeginTwoFactorSignInAsync` |
+| `ExternalLoginSignInAsync` | `VerifySignInAsync` | `CompleteSignInAsync` / `BeginTwoFactorSignInAsync` |
 
 左の列のメソッドを呼び出すと、[DFR0017](../../analyzers/DFR0017.md) が警告します。
+
+`Verify*` は `UserManager<TUser>` の拡張メソッドです。
+`SignInManager<TUser>` を登録していないホスト（バッチなど）でも使えます。
 
 `Verify*` は、対応する `SignInManager<TUser>` のメソッドと同じ手順で処理し、同じ `SignInResult` を返します。
 サインインの失敗は例外ではなく結果として返してください。
@@ -64,6 +67,19 @@ private static SignInOutcome ToOutcome(SignInResult result, UserAccount account)
 }
 ```
 
+## 競合したときのやり直し
+
+同じアカウントへのログインが同時に失敗すると、失敗回数の保存が競合することがあります。
+競合した Command は `ConcurrencyConflictOccurredException` で終わり、その失敗は回数に数えられません。
+サインインの Command には `IRetryOnConflict` を追加し、最新の状態を読み直してやり直すようにします。
+
+```csharp
+public sealed record SignInWithPasswordCommand(string UserName, string Password, string? RememberedAccountId)
+    : ICommand<SignInOutcome>, IRetryOnConflict;
+```
+
+やり直しの動作と注意点は、[競合したらやり直す](../04-application/02-pipeline-and-transactions.md#競合したらやり直す) を参照してください。
+
 ## パスワード
 
 インフラストラクチャ層ではユーザーを探して `VerifyPasswordAsync` を呼び出します。
@@ -77,7 +93,7 @@ public async Task<SignInOutcome> SignInWithPasswordAsync(string userName, string
     {
         return SignInOutcome.Failed;
     }
-    SignInResult result = await signIn.VerifyPasswordAsync(
+    SignInResult result = await users.VerifyPasswordAsync(
         account, password, lockoutOnFailure: true, isTwoFactorClientRemembered: rememberedAccountId == account.Id.ToString());
     return ToOutcome(result, account);
 }
@@ -130,7 +146,7 @@ public async Task<SignInOutcome> SignInWithTwoFactorCodeAsync(UuidV7 accountId, 
     string provider = method == TwoFactorMethod.Authenticator
         ? users.Options.Tokens.AuthenticatorTokenProvider
         : TokenOptions.DefaultEmailProvider;
-    SignInResult result = await signIn.VerifyTwoFactorCodeAsync(account, provider, code);
+    SignInResult result = await users.VerifyTwoFactorCodeAsync(account, provider, code);
     return ToOutcome(result, account);
 }
 ```
@@ -227,7 +243,7 @@ await SignInManager.CompleteSignInAsync(assertion.User, isPersistent: false);
 
 ```csharp
 // インフラストラクチャ層：署名回数とバックアップの状態を保存対象にする
-SignInResult result = await signIn.VerifyPasskeyAsync(account, credentialId, signCount, isBackedUp);
+SignInResult result = await users.VerifyPasskeyAsync(account, credentialId, signCount, isBackedUp);
 ```
 
 `VerifyPasskeyAsync` は、`PasskeySignInAsync` と同じく二要素認証を求めません（パスキーを十分に強い認証とみなします）。
@@ -240,7 +256,7 @@ SignInResult result = await signIn.VerifyPasskeyAsync(account, credentialId, sig
 ## 外部ログイン
 
 外部の ID プロバイダーからの戻りでは、`GetExternalLoginInfoAsync` で認証結果を読み取ります（データベースは変更しません）。
-インフラストラクチャ層では `FindByLoginAsync` でユーザーを探して `VerifyExternalLoginAsync` を呼び出します。
+インフラストラクチャ層では `FindByLoginAsync` でユーザーを探して `VerifySignInAsync` を呼び出します。
 
 ```csharp
 public async Task<SignInOutcome> SignInWithExternalLoginAsync(string loginProvider, string providerKey, string? rememberedAccountId)
@@ -249,7 +265,7 @@ public async Task<SignInOutcome> SignInWithExternalLoginAsync(string loginProvid
     {
         return new SignInOutcome(SignInStatus.NotRegistered);
     }
-    SignInResult result = await signIn.VerifyExternalLoginAsync(
+    SignInResult result = await users.VerifySignInAsync(
         account, isTwoFactorClientRemembered: rememberedAccountId == account.Id.ToString());
     return ToOutcome(result, account);
 }
@@ -274,7 +290,33 @@ switch (outcome.Status)
 `loginProvider` を渡した `CompleteSignInAsync` は、外部ログインの Cookie も削除します。
 
 外部ログインに紐づくユーザーがいない場合（初めてのログイン）は、ユーザーの作成（`CreateAsync`）と外部ログインの紐づけ（`AddLoginAsync`）を1つの Command で行います。
-外部の ID プロバイダーの認証トークンを保存する場合は、同じ Command で `UpdateExternalAuthenticationTokensAsync` を呼び出します（データベースの変更だけを行うメソッドです）。
+外部の ID プロバイダーの認証トークンを保存する場合は、同じ Command で `UserManager<TUser>.SetAuthenticationTokenAsync` を呼び出します。
+
+## パスワードを検証しないログイン
+
+パスワードのリセット後や登録直後に自動でログインさせる場合は、パスワードを検証しません。
+`CompleteSignInAsync` はサインインの可否を確認せずに Cookie を発行するため、先に Command の中で `VerifySignInAsync` を呼び出します。
+`VerifySignInAsync` は、サインインの可否、ロックアウト、二要素認証の要否を確認します。
+
+```csharp
+public async Task<Result<SignInOutcome>> ResetPasswordAndSignInAsync(UuidV7 accountId, string token, string newPassword)
+{
+    UserAccount account = await GetAsync(accountId);
+    Result reset = (await users.ResetPasswordAsync(account, token, newPassword)).ToResult();
+    if (reset.IsFailure)
+    {
+        return Result<SignInOutcome>.Failure(reset.Errors);
+    }
+    SignInResult result = await users.VerifySignInAsync(account, isTwoFactorClientRemembered: false);
+    return ToOutcome(result, account);
+}
+```
+
+プレゼンテーション層では、パスワードでのログインと同じように、結果に応じて `CompleteSignInAsync` または `BeginTwoFactorSignInAsync` を呼び出します。
+
+> [!WARNING]
+> `VerifySignInAsync` は本人確認を行いません。
+> リセット用のトークンの検証など、ほかの方法で本人を確認した後に呼び出してください。
 
 ## ログアウト
 
@@ -289,7 +331,13 @@ public async Task<IActionResult> OnPostAsync()
 }
 ```
 
+### すべての端末からログアウトする
+
+`SignOutAsync` が削除するのは、操作したブラウザの Cookie だけです。
+ほかの端末のセッションも切る場合は、Command の中で `UserManager<TUser>.UpdateSecurityStampAsync` を呼び出し、その後に `SignOutAsync` を呼び出します。
+ほかの端末のセッションは、次に security stamp が検証された時点で切れます（[security stamp と Cookie の作り直し](03-notes.md#security-stamp-と-cookie-の作り直し) を参照）。
+
 ## 関連する API
 
-- @D3Fragments.Identity.EFCore.D3SignInManagerVerificationExtensions
+- @D3Fragments.Identity.EFCore.D3UserManagerVerificationExtensions
 - @D3Fragments.AspNetCore.Identity.D3SignInManagerSessionExtensions

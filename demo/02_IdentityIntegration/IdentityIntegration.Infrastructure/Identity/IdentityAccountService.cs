@@ -8,8 +8,8 @@ using Microsoft.AspNetCore.Identity;
 namespace IdentityIntegration.Infrastructure.Identity;
 
 // Implements the Core layer interfaces with ASP.NET Core Identity. Called inside Commands, and UnitOfWorkBehavior saves the changes.
-// SignInManager's Verify* methods are extension methods of D3Fragments.Identity.EFCore that only do the database side without touching cookies (DFR0017)
-internal sealed class IdentityAccountService(UserManager<UserAccount> users, SignInManager<UserAccount> signIn) : IAccountAuthenticator, IAccountManager
+// UserManager's Verify* methods are extension methods of D3Fragments.Identity.EFCore that only do the database side of SignInManager without touching cookies (DFR0017)
+internal sealed class IdentityAccountService(UserManager<UserAccount> users) : IAccountAuthenticator, IAccountManager
 {
     private const int RecoveryCodeCount = 10;
 
@@ -19,7 +19,7 @@ internal sealed class IdentityAccountService(UserManager<UserAccount> users, Sig
         {
             return SignInOutcome.Failed;
         }
-        SignInResult result = await signIn.VerifyPasswordAsync(account, password, lockoutOnFailure: true, IsRemembered(account, rememberedAccountId));
+        SignInResult result = await users.VerifyPasswordAsync(account, password, lockoutOnFailure: true, IsRemembered(account, rememberedAccountId));
         return ToOutcome(result, account);
     }
 
@@ -27,21 +27,21 @@ internal sealed class IdentityAccountService(UserManager<UserAccount> users, Sig
     {
         UserAccount account = await GetAsync(accountId);
         string provider = method == TwoFactorMethod.Authenticator ? users.Options.Tokens.AuthenticatorTokenProvider : TokenOptions.DefaultEmailProvider;
-        SignInResult result = await signIn.VerifyTwoFactorCodeAsync(account, provider, Normalize(code));
+        SignInResult result = await users.VerifyTwoFactorCodeAsync(account, provider, Normalize(code));
         return ToOutcome(result, account);
     }
 
     public async Task<SignInOutcome> SignInWithRecoveryCodeAsync(UuidV7 accountId, string recoveryCode)
     {
         UserAccount account = await GetAsync(accountId);
-        SignInResult result = await signIn.VerifyRecoveryCodeAsync(account, recoveryCode.Replace(" ", string.Empty, StringComparison.Ordinal));
+        SignInResult result = await users.VerifyRecoveryCodeAsync(account, recoveryCode.Replace(" ", string.Empty, StringComparison.Ordinal));
         return ToOutcome(result, account);
     }
 
     public async Task<SignInOutcome> SignInWithPasskeyAsync(UuidV7 accountId, byte[] credentialId, uint signCount, bool isBackedUp)
     {
         UserAccount account = await GetAsync(accountId);
-        SignInResult result = await signIn.VerifyPasskeyAsync(account, credentialId, signCount, isBackedUp);
+        SignInResult result = await users.VerifyPasskeyAsync(account, credentialId, signCount, isBackedUp);
         return ToOutcome(result, account);
     }
 
@@ -51,7 +51,7 @@ internal sealed class IdentityAccountService(UserManager<UserAccount> users, Sig
         {
             return new SignInOutcome(SignInStatus.NotRegistered);
         }
-        SignInResult result = await signIn.VerifyExternalLoginAsync(account, IsRemembered(account, rememberedAccountId));
+        SignInResult result = await users.VerifySignInAsync(account, IsRemembered(account, rememberedAccountId));
         return ToOutcome(result, account);
     }
 
