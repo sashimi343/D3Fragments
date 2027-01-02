@@ -89,12 +89,12 @@ public static class D3SignInManagerSessionExtensions
     }
 
     /// <summary>
-    ///     <para xml:lang="en">Issues the application cookie after a sign-in command succeeds without two-factor authentication (with a password, a passkey or an external login). This is the cookie side of the successful <see cref="SignInManager{TUser}.PasswordSignInAsync(TUser, string, bool, bool)"/>, <see cref="SignInManager{TUser}.PasskeySignInAsync"/> and <see cref="SignInManager{TUser}.ExternalLoginSignInAsync(string, string, bool, bool)"/>.</para>
-    ///     <para xml:lang="ja">二要素認証なしでサインインのCommandが成功した後（パスワード、パスキー、外部ログイン）に、アプリケーションのCookieを発行する。成功した<see cref="SignInManager{TUser}.PasswordSignInAsync(TUser, string, bool, bool)"/>・<see cref="SignInManager{TUser}.PasskeySignInAsync"/>・<see cref="SignInManager{TUser}.ExternalLoginSignInAsync(string, string, bool, bool)"/>のCookie側の処理。</para>
+    ///     <para xml:lang="en">Issues the application cookie after a sign-in command succeeds without two-factor authentication (with a password, a passkey, an external login, or an automatic sign-in that verifies no password). This is the cookie side of the successful <see cref="SignInManager{TUser}.PasswordSignInAsync(TUser, string, bool, bool)"/>, <see cref="SignInManager{TUser}.PasskeySignInAsync"/> and <see cref="SignInManager{TUser}.ExternalLoginSignInAsync(string, string, bool, bool)"/>.</para>
+    ///     <para xml:lang="ja">二要素認証なしでサインインのCommandが成功した後（パスワード、パスキー、外部ログイン、パスワードを検証しない自動ログイン）に、アプリケーションのCookieを発行する。成功した<see cref="SignInManager{TUser}.PasswordSignInAsync(TUser, string, bool, bool)"/>・<see cref="SignInManager{TUser}.PasskeySignInAsync"/>・<see cref="SignInManager{TUser}.ExternalLoginSignInAsync(string, string, bool, bool)"/>のCookie側の処理。</para>
     /// </summary>
     /// <remarks>
-    ///     <para xml:lang="en">As with <see cref="SignInManager{TUser}"/>, an <c>amr</c> claim of <c>pwd</c> is added when <paramref name="loginProvider"/> is <see langword="null"/> (also for a passkey); otherwise the external cookie is removed and an authentication method claim of <paramref name="loginProvider"/> is added.</para>
-    ///     <para xml:lang="ja"><see cref="SignInManager{TUser}"/>と同じく、<paramref name="loginProvider"/>が<see langword="null"/>の場合（パスキーの場合も）は値が<c>pwd</c>の<c>amr</c>クレームを追加する。それ以外の場合は外部ログインのCookieを削除し、<paramref name="loginProvider"/>を認証方法のクレームとして追加する。</para>
+    ///     <para xml:lang="en">As with <see cref="SignInManager{TUser}"/>, an <c>amr</c> claim of <c>pwd</c> is added when <paramref name="loginProvider"/> is <see langword="null"/> (also for a passkey or an automatic sign-in); otherwise the external cookie is removed and an authentication method claim of <paramref name="loginProvider"/> is added.</para>
+    ///     <para xml:lang="ja"><see cref="SignInManager{TUser}"/>と同じく、<paramref name="loginProvider"/>が<see langword="null"/>の場合（パスキーや自動ログインの場合も）は値が<c>pwd</c>の<c>amr</c>クレームを追加する。それ以外の場合は外部ログインのCookieを削除し、<paramref name="loginProvider"/>を認証方法のクレームとして追加する。</para>
     /// </remarks>
     /// <typeparam name="TUser"><para xml:lang="en">The type of the user.</para><para xml:lang="ja">ユーザーの型。</para></typeparam>
     /// <param name="signInManager"><para xml:lang="en">The sign-in manager.</para><para xml:lang="ja">サインインマネージャー。</para></param>

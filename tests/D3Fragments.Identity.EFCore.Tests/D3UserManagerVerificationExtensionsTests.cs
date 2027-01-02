@@ -470,7 +470,10 @@ public class D3UserManagerVerificationExtensionsTests
     [Fact]
     public async Task SignInManagerを登録していないホストでも検証できる()
     {
-        using var host = new IdentityTestHost(configureIdentity: options => options.SignIn.RequireConfirmedAccount = true);
+        using var host = new IdentityTestHost(
+            configureIdentity: options => options.SignIn.RequireConfirmedAccount = true,
+            configureBuilder: builder => builder.AddDefaultTokenProviders(),
+            configureServices: services => services.AddDataProtection());
         await host.InScopeAsync(async provider =>
         {
             var users = provider.Users();
@@ -480,6 +483,9 @@ public class D3UserManagerVerificationExtensionsTests
             Assert.Null(provider.GetService<SignInManager<Account>>());
             Assert.True((await users.VerifyPasswordAsync(account, SignInTestHost.Password, lockoutOnFailure: true, isTwoFactorClientRemembered: false)).Succeeded);
             Assert.True((await users.VerifySignInAsync(account, isTwoFactorClientRemembered: false)).Succeeded);
+
+            await users.SetTwoFactorEnabledAsync(account, true);
+            Assert.True((await users.VerifySignInAsync(account, isTwoFactorClientRemembered: false)).RequiresTwoFactor);
         });
     }
 

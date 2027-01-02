@@ -61,6 +61,9 @@ public async Task<Result> LockAsync(UuidV7 accountId)
 security stamp も変えると、次の検証でログイン中のセッションが切れます。
 `Verify*` が成功してから Cookie を発行するまでの間にロックされた場合も、発行された Cookie は次の検証で無効になります。
 
+ただし、`VerifyRecoveryCodeAsync` はロックアウト中かを確認しません（[Identity の仕様](#identity-の仕様) を参照）。
+二要素認証の途中でロックされたユーザーが回復コードでログインすることも防ぐ場合は、回復コードを検証する Command で、先に `IsLockedOutAsync` を確認してください。
+
 > [!NOTE]
 > Cookie を発行する直前にユーザーを取り直しても、このロックは検出できません。
 > Command とプレゼンテーション層が同じ `DbContext` を使い、追跡中のユーザーがそのまま返されるためです。

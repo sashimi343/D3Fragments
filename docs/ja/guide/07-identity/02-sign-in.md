@@ -313,6 +313,7 @@ public async Task<Result<SignInOutcome>> ResetPasswordAndSignInAsync(UuidV7 acco
 ```
 
 プレゼンテーション層では、パスワードでのログインと同じように、結果に応じて `CompleteSignInAsync` または `BeginTwoFactorSignInAsync` を呼び出します。
+この場合も、`CompleteSignInAsync` が発行する Cookie の `amr` クレームは `pwd` になります。
 
 > [!WARNING]
 > `VerifySignInAsync` は本人確認を行いません。

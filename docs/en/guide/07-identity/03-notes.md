@@ -60,6 +60,9 @@ Lockout only rejects new sign-ins; it does not invalidate cookies that have alre
 If you also change the security stamp, signed-in sessions end at the next validation.
 If the account is locked after `Verify*` succeeds and before the cookie is issued, the issued cookie also becomes invalid at the next validation.
 
+However, `VerifyRecoveryCodeAsync` does not check whether the user is locked out (see [Identity behavior](#identity-behavior)).
+To also prevent a user who is locked in the middle of two-factor authentication from signing in with a recovery code, check `IsLockedOutAsync` first in the Command that verifies the recovery code.
+
 > [!NOTE]
 > Getting the user again just before issuing the cookie does not detect this lock.
 > The Command and the presentation layer use the same `DbContext`, so the tracked user is returned as is.

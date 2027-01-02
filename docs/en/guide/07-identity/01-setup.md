@@ -150,6 +150,7 @@ builder.Services.AddAuthentication(IdentityConstants.ApplicationScheme)
 > The services registered by `AddSignInManager` depend on the web authentication services (`AddAuthentication`).
 > If you share the infrastructure layer registration with a non-web host such as a batch application, the dependency injection validation at startup throws an exception in the development environment of that host.
 > In that case, remove `AddSignInManager` from the infrastructure layer registration, and register it only in the web application.
+> If you use `AddDefaultTokenProviders`, also call `services.AddDataProtection()` in the non-web host. It registers the services required to create and validate tokens.
 >
 > ```csharp
 > new IdentityBuilder(typeof(UserAccount), builder.Services).AddSignInManager();

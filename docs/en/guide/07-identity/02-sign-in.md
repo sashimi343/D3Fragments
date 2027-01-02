@@ -312,6 +312,7 @@ public async Task<Result<SignInOutcome>> ResetPasswordAndSignInAsync(UuidV7 acco
 ```
 
 In the presentation layer, call `CompleteSignInAsync` or `BeginTwoFactorSignInAsync` according to the outcome, in the same way as password sign-in.
+In this case too, the `amr` claim of the cookie issued by `CompleteSignInAsync` is `pwd`.
 
 > [!WARNING]
 > `VerifySignInAsync` does not verify the identity of the user.
