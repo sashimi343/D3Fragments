@@ -151,6 +151,7 @@ builder.Services.AddAuthentication(IdentityConstants.ApplicationScheme)
 > インフラストラクチャ層の登録をバッチなどの非 Web ホストと共有すると、そのホストの開発環境では、起動時の DI の検証で例外になります。
 > 共有する場合は、インフラストラクチャ層の登録から `AddSignInManager` を外し、Web アプリケーションだけで登録してください。
 > `AddDefaultTokenProviders` を使う場合は、非 Web ホストで `services.AddDataProtection()` も呼び出してください。トークンの作成と検証に必要なサービスを登録します。
+> 一方のホストで作ったトークン（パスワードのリセット用など）をもう一方で検証する場合は、両方のホストで Data Protection のキーの保存先を共有し、`SetApplicationName` に同じ名前を指定してください。
 >
 > ```csharp
 > new IdentityBuilder(typeof(UserAccount), builder.Services).AddSignInManager();

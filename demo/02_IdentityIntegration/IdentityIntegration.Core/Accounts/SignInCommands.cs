@@ -4,7 +4,7 @@ using D3Fragments.Application;
 namespace IdentityIntegration.Core.Accounts;
 
 // Sign-in Commands only do the database side (access failure count, lockout, recovery code redemption, passkey signature count).
-// The presentation layer issues the cookie after the commit. IRetryOnConflict retries when sign-ins to the same account conflict, so that no access failure is missed
+// The presentation layer issues the cookie after the commit. IRetryOnConflict retries (up to the maximum number of retries) when sign-ins to the same account conflict, so that the access failures are counted
 
 public sealed record SignInWithPasswordCommand(string UserName, string Password, string? RememberedAccountId) : ICommand<SignInOutcome>, IRetryOnConflict;
 
